@@ -21,6 +21,7 @@ import { CreateVinculoFuncionalSchema, UpdateVinculoFuncionalSchema } from '@pie
 import { authMiddleware } from '../middleware/auth'
 import { eMasterSistema, obterRegionalDoEscopo, regionaisAdministradas } from '../security/permissoes'
 import { executarOperacaoComAudit, executarOperacaoComAudits } from '../services/auditoria'
+import { queriesSincronizacaoGtAtual } from '../services/sincronizacao-gt'
 
 export const vinculosFuncionaisRouter = new Hono<any>()
 
@@ -145,7 +146,7 @@ type SincronizacaoConvocacao = {
   destinatarioNovo: boolean
 }
 
-export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, assumirMembroAtivo = false, casaDestinoId?: string): Promise<SincronizacaoConvocacao[]> {
+export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, assumirMembroAtivo = false, casaDestinoId?: string, excluirGt = false): Promise<SincronizacaoConvocacao[]> {
   if (!vinculo?.ativo) return []
 
   if (!assumirMembroAtivo) {
@@ -218,6 +219,7 @@ export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, as
     regionalId: string | null; administracaoId: string | null; setorId: string | null
   } | null>()
   for (const candidata of candidatas) {
+    if (excluirGt && candidata.evento.grupoTrabalhoId) continue
     let escopoGrupo = null
     if (candidata.evento.grupoTrabalhoId) {
       const grupoId = candidata.evento.grupoTrabalhoId
@@ -534,13 +536,14 @@ vinculosFuncionaisRouter.post('/', async (c) => {
 
     const vinculoNovo = { id, ...parsed }
     const agoraIso = new Date().toISOString()
-    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoNovo)
+    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoNovo, false, undefined, true)
 
     await executarOperacaoComAudit(
       db,
       (qdb) => [
         qdb.insert(vinculosFuncionais).values(vinculoNovo),
         ...queriesSincronizacaoConvocacoes(qdb, vinculoNovo, sincronizacoes, agoraIso),
+        ...queriesSincronizacaoGtAtual(qdb, agoraIso, { vinculoId: id }),
       ],
       {
         acao: 'VINCULO_FUNCIONAL_CRIADO',
@@ -552,7 +555,9 @@ vinculosFuncionaisRouter.post('/', async (c) => {
         contexto: {
           membroId: parsed.membroId,
           funcaoId: parsed.funcaoId,
-          convocacoesSincronizadas: sincronizacoes.length,
+          convocacoesSincronizadas: sql`(SELECT count(DISTINCT d.convocacao_id) FROM ${convocacaoDestinatarioEvidencias} ev
+            JOIN ${convocacaoDestinatarios} d ON d.id = ev.convocacao_destinatario_id
+            WHERE ev.vinculo_funcional_id = ${id})` as any,
         },
       }
     )
@@ -649,7 +654,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
       ...vinculoResultante,
       origem: null,
     }
-    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoResultanteManual)
+    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoResultanteManual, false, undefined, true)
 
     if (moveuEscopo) {
       await executarOperacaoComAudits(
@@ -659,6 +664,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
             .set(atualizacaoManual)
             .where(eq(vinculosFuncionais.id, id)),
           ...queriesSincronizacaoConvocacoes(qdb, vinculoResultanteManual, sincronizacoes, agoraAtualizacao),
+          ...queriesSincronizacaoGtAtual(qdb, agoraAtualizacao, { vinculoId: id }),
         ],
         [
           {
@@ -699,6 +705,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
             .set(atualizacaoManual)
             .where(eq(vinculosFuncionais.id, id)),
           ...queriesSincronizacaoConvocacoes(qdb, vinculoResultanteManual, sincronizacoes, agoraAtualizacao),
+          ...queriesSincronizacaoGtAtual(qdb, agoraAtualizacao, { vinculoId: id }),
         ],
         {
           acao: 'VINCULO_FUNCIONAL_ATUALIZADO',
