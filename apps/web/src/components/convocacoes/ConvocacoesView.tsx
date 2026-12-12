@@ -78,6 +78,7 @@ export function ConvocacoesView({
   const [agoraMs, setAgoraMs] = useState(() => Date.now())
   const [actionError, setActionError] = useState<string | null>(null)
   const fluxoRetornoFocoRef = useRef<HTMLHeadingElement | null>(null)
+  const geracaoRecargaRef = useRef(0)
 
   const handleActionConfirm = async () => {
     if (!actionConfirm) return
@@ -119,6 +120,7 @@ export function ConvocacoesView({
   }
 
   const carregarDados = async (preservarLista = false) => {
+    const geracao = ++geracaoRecargaRef.current
     if (!preservarLista) setLoading(true)
     setErro(null)
     try {
@@ -139,6 +141,7 @@ export function ConvocacoesView({
         fetchWithAuth<CasaLookup[]>('/casas'),
         fetchWithAuth<GrupoTrabalhoLookup[]>('/grupos-trabalho'),
       ])
+      if (geracao !== geracaoRecargaRef.current) return
       setConvocacoes(convData || [])
       setEventosLookup(eventosData || [])
       setRegionais(regionaisData || [])
@@ -147,18 +150,20 @@ export function ConvocacoesView({
       setCasas(casasData || [])
       setGruposTrabalho(gruposTrabalhoData || [])
     } catch (err: unknown) {
+      if (geracao !== geracaoRecargaRef.current) return
       if (err instanceof Error) {
         setErro(err.message)
       } else {
         setErro('Erro ao carregar convocações')
       }
     } finally {
-      if (!preservarLista) setLoading(false)
+      if (geracao === geracaoRecargaRef.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     carregarDados()
+    return () => { geracaoRecargaRef.current += 1 }
   }, [])
 
   // Mantém a ação coerente quando uma reunião termina sem recarregar a página.

@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ConvocacoesView } from '../components/convocacoes/ConvocacoesView'
 import * as apiClient from '../api/apiClient'
@@ -582,6 +582,39 @@ describe('ConvocacoesView', () => {
         expect(botao).toHaveFocus()
       })
       expect(recargas).toBeGreaterThan(1)
+    })
+
+    it('descarta recarga antiga concluída depois da mais recente', async () => {
+      let recargas = 0
+      let liberarAntiga!: (valor: unknown[]) => void
+      const antiga = new Promise<unknown[]>(resolve => { liberarAntiga = resolve })
+      vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url) => {
+        if (url === '/eventos') return mockEventos
+        if (url === '/convocacoes') {
+          recargas += 1
+          return mockConvocacoes.map(conv => conv.id === CONVOCACAO_ID
+            ? { ...conv, funcoesConvocadas: recargas === 2 ? ['Nome obsoleto'] : recargas === 3 ? ['Nome atualizado'] : [] } : conv)
+        }
+        if (url === '/regionais' && recargas === 2) return antiga
+        return []
+      })
+      render(<ConvocacoesView />)
+      const botao = await screen.findByRole('button', { name: /gerenciar funções/i })
+      const fechar = async () => {
+        fireEvent.click(botao, { detail: 0 })
+        const dialog = await screen.findByRole('dialog', { name: /gerenciar funções do rascunho/i })
+        await waitFor(() => expect(within(dialog).getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
+        fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+        await waitFor(() => expect(dialog).not.toBeInTheDocument())
+      }
+      await fechar()
+      await waitFor(() => expect(recargas).toBe(2))
+      await fechar()
+      await screen.findByText('Nome atualizado')
+      await act(async () => { liberarAntiga([]); await antiga })
+      expect(screen.queryByText('Nome obsoleto')).not.toBeInTheDocument()
+      expect(screen.getByText('Nome atualizado')).toBeInTheDocument()
+      expect(botao).toHaveFocus()
     })
 
     it('deve exibir erro da API e erro de validação (ex: função já adicionada)', async () => {
