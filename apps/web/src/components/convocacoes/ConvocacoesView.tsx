@@ -118,8 +118,8 @@ export function ConvocacoesView({
     }
   }
 
-  const carregarDados = async () => {
-    setLoading(true)
+  const carregarDados = async (preservarLista = false) => {
+    if (!preservarLista) setLoading(true)
     setErro(null)
     try {
       const [
@@ -153,7 +153,7 @@ export function ConvocacoesView({
         setErro('Erro ao carregar convocações')
       }
     } finally {
-      setLoading(false)
+      if (!preservarLista) setLoading(false)
     }
   }
 
@@ -851,7 +851,7 @@ export function ConvocacoesView({
             if (concluindoFluxo) {
               setFluxoConvocacaoId(null)
             }
-            void carregarDados()
+            void carregarDados(true)
           }}
         />
       )}
