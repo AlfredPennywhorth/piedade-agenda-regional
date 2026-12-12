@@ -56,6 +56,10 @@ jobs:
             /tmp/hono.patch
           retention-days: 3
       - run: pnpm install --frozen-lockfile
+      - name: Preparar SQLite nativo para testes
+        run: |
+          pnpm --filter @piedade/worker rebuild better-sqlite3
+          pnpm --filter @piedade/worker exec node -e "const DB=require('better-sqlite3'); const db=new DB(':memory:'); console.log(db.prepare('SELECT 1 AS ok').get()); db.close()"
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
