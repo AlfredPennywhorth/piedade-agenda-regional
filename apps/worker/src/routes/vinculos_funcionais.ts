@@ -552,13 +552,13 @@ vinculosFuncionaisRouter.post('/', async (c) => {
         recursoId: id,
         escopoTipo: escopo.tipo,
         escopoId: escopo.id,
-        contexto: {
-          membroId: parsed.membroId,
-          funcaoId: parsed.funcaoId,
-          convocacoesSincronizadas: sql`(SELECT count(DISTINCT d.convocacao_id) FROM ${convocacaoDestinatarioEvidencias} ev
+        contexto: sql`json_object(
+          'membroId', ${parsed.membroId},
+          'funcaoId', ${parsed.funcaoId},
+          'convocacoesSincronizadas', (SELECT count(DISTINCT d.convocacao_id) FROM ${convocacaoDestinatarioEvidencias} ev
             JOIN ${convocacaoDestinatarios} d ON d.id = ev.convocacao_destinatario_id
-            WHERE ev.vinculo_funcional_id = ${id})` as any,
-        },
+            WHERE ev.vinculo_funcional_id = ${id})
+        )` as any,
       }
     )
     const result = await db.select().from(vinculosFuncionais).where(eq(vinculosFuncionais.id, id)).get()
