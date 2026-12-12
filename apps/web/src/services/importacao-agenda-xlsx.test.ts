@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest'
+import { zipSync, strToU8 } from 'fflate'
+import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
+import { lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
+
+const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const rid = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const rel = 'http://schemas.openxmlformats.org/package/2006/relationships'
+const ct = 'http://schemas.openxmlformats.org/package/2006/content-types'
+const col = (i: number) => i < 26 ? String.fromCharCode(65 + i) : 'A' + String.fromCharCode(65 + i - 26)
+const cell = (i: number, row: number, value: string) => '<c r="' + col(i) + row + '" t="inlineStr"><is><t>' + value + '</t></is></c>'
+const header = '<row r="4">' + CABECALHO_AGENDA_2027.map((v, i) => cell(i, 4, v)).join('') + '</row>'
+const valid = '<row r="6">' + [[0,'Reunião'],[1,'09/01/2027'],[2,'19:00'],[3,'21:00'],[4,'Local A'],[6,'PRESENCIAL'],[7,'TERRITORIAL'],[8,'SETOR'],[9,'Setor A'],[14,'UNICA'],[28,'TESTE-01']].map(([i,v]) => cell(Number(i),6,String(v))).join('') + '</row>'
+function workbook(rows = header + valid, extras: Record<string, string> = {}) {
+  const files = {
+    '[Content_Types].xml': '<Types xmlns="' + ct + '"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/></Types>',
+    'xl/workbook.xml': '<workbook xmlns="' + ns + '" xmlns:r="' + rid + '"><sheets><sheet name="Agenda 2027" sheetId="1" r:id="rId2"/></sheets></workbook>',
+    'xl/_rels/workbook.xml.rels': '<Relationships xmlns="' + rel + '"><Relationship Id="rId2" Type="' + rid + '/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+    'xl/worksheets/sheet2.xml': '<worksheet xmlns="' + ns + '"><sheetData>' + rows + '</sheetData></worksheet>',
+    ...extras,
+  }
+  return zipSync(Object.fromEntries(Object.entries(files).map(([k,v]) => [k,strToU8(v)])))
+}
+describe('leitor XLSX agenda 2027', () => {
+  it('resolve a aba por relação e preserva linhas vazias', () => {
+    const r = lerAgenda2027Xlsx(workbook())
+    expect(r.erros).toEqual([])
+    expect(r.registros[0]).toMatchObject({ linha: 6, codigo: 'TESTE-01' })
+  })
+  it('rejeita cabeçalho incompatível', () => {
+    expect(lerAgenda2027Xlsx(workbook(valid)).erros[0].campo).toBe('Cabeçalho')
+  })
+  it('rejeita fórmula mesmo com cache numérico', () => {
+    expect(() => lerAgenda2027Xlsx(workbook(header + '<row r="5"><c r="A5"><f>1+1</f><v>2</v></c></row>'))).toThrow(/Fórmulas/)
+  })
+  it('rejeita referências externas', () => {
+    expect(() => lerAgenda2027Xlsx(workbook(undefined, { '_rels/.rels': '<Relationships xmlns="' + rel + '"><Relationship TargetMode="External" Target="https://example.com"/></Relationships>' }))).toThrow(/externas/)
+  })
+  it('rejeita macros', () => {
+    expect(() => lerAgenda2027Xlsx(workbook(undefined, { 'xl/vbaProject.bin': 'fake' }))).toThrow(/Macros/)
+  })
+  it('rejeita linha fora do limite', () => {
+    expect(() => lerAgenda2027Xlsx(workbook(header + '<row r="1005"/>'))).toThrow(/Linha/)
+  })
+  it('rejeita entrada descompactada excessiva', () => {
+    expect(() => lerAgenda2027Xlsx(workbook(undefined, { 'docProps/extra.xml': 'a'.repeat(9 * 1024 * 1024) }))).toThrow(/limite|Limite/)
+  })
+  it('rejeita arquivo não ZIP', () => {
+    expect(() => lerAgenda2027Xlsx(strToU8('não é planilha'))).toThrow(/XLSX/)
+  })
+})
