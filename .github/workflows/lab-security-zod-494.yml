@@ -44,7 +44,7 @@ jobs:
           status=$?
           set -e
           echo "Updated audit exit: $status"
-          node -e "const a=require('/tmp/audit-after.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata); if(Object.values(a.advisories).some(x=>x.module_name==='zod')) process.exit(1)"
+          node -e "const a=require('/tmp/audit-after.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata); console.log(Object.values(a.advisories).map(x=>({module:x.module_name,severity:x.severity,title:x.title,url:x.url,patched:x.patched_versions,paths:x.findings?.flatMap(f=>f.paths||[])}))); if(Object.values(a.advisories).some(x=>x.module_name==='zod')) process.exit(1)"
       - name: Preservar evidências
         if: always()
         uses: actions/upload-artifact@v4
