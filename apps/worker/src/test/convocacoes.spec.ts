@@ -405,6 +405,49 @@ describe('S06 - Convocações', () => {
     conferir()
   })
 
+  it.each(['inativado', 'transferido'])('GT: vínculo %s antes do batch não concede acesso por destinatário obsoleto', async (mudanca) => {
+    const ctx = await prepararGtConcorrente()
+    const outraRegional = crypto.randomUUID()
+    await db.insert(regionais).values({ id: outraRegional, nome: 'Regional externa concorrente' })
+    const vinculoId = crypto.randomUUID()
+    const vinculoValido = crypto.randomUUID()
+    await db.insert(vinculosFuncionais).values([
+      { id: vinculoId, membroId: ctx.mem3Id, funcaoId: ctx.f1Id, regionalId: ctx.regId, ativo: true },
+      { id: vinculoValido, membroId: ctx.mem1Id, funcaoId: ctx.f1Id, regionalId: ctx.regId, ativo: true },
+    ])
+    const original = db.transaction.bind(db)
+    let interceptado = false
+    db.transaction = (...args: any[]) => {
+      if (!interceptado) {
+        interceptado = true
+        if (mudanca === 'inativado') {
+          sqlite.prepare('UPDATE vinculos_funcionais SET ativo = 0 WHERE id = ?').run(vinculoId)
+        } else {
+          sqlite.prepare('UPDATE vinculos_funcionais SET regional_id = ? WHERE id = ?').run(outraRegional, vinculoId)
+        }
+      }
+      return original(...args)
+    }
+    try {
+      const resposta = await app.request(`/api/v1/convocacoes/${ctx.convocacaoId}/publicar`, { method: 'POST' })
+      expect(resposta.status).toBe(200)
+      expect(await resposta.json()).toMatchObject({ destinatariosGerados: 1 })
+    } finally {
+      db.transaction = original
+    }
+    expect(interceptado).toBe(true)
+    expect(sqlite.prepare('SELECT status FROM convocacoes WHERE id = ?').get(ctx.convocacaoId))
+      .toMatchObject({ status: 'PUBLICADA' })
+    const destinos = sqlite.prepare('SELECT id, membro_id FROM convocacao_destinatarios WHERE convocacao_id = ?')
+      .all(ctx.convocacaoId) as Array<{ id: string; membro_id: string }>
+    expect(destinos).toHaveLength(1)
+    expect(destinos[0].membro_id).toBe(ctx.mem1Id)
+    expect(sqlite.prepare('SELECT vinculo_funcional_id FROM convocacao_destinatario_evidencias WHERE convocacao_destinatario_id = ?')
+      .all(destinos[0].id)).toEqual([{ vinculo_funcional_id: vinculoValido }])
+    expect(sqlite.prepare('SELECT count(*) AS total FROM convocacao_destinatario_evidencias e JOIN convocacao_destinatarios d ON d.id = e.convocacao_destinatario_id WHERE d.convocacao_id = ? AND e.vinculo_funcional_id = ?')
+      .get(ctx.convocacaoId, vinculoId)).toMatchObject({ total: 0 })
+  })
+
   it('1.0.1 impede segunda convocação para o mesmo evento', async () => {
     const ctx = await setupBaseData()
 
