@@ -482,6 +482,7 @@ convocacoesRouter.post('/:id/publicar', async c => {
       .where(and(eq(casas.pontoAtendimentoId, evento.pontoAtendimentoId), eq(casas.ativo, true)))
     conditions.push(inArray(membros.casaId, casasDoPonto))
   }
+  let guardaEscopoGt = sql`1 = 1`
   const vinculoDco = and(eq(funcoes.codigo, 'DCO'), eq(vinculosFuncionais.casaId, membros.casaId))
   if (evento.casaId) {
     const casasAtivas = db.select({ id: casas.id }).from(casas).where(eq(casas.ativo, true))
@@ -531,6 +532,13 @@ convocacoesRouter.post('/:id/publicar', async c => {
 
     if (!grupo) return c.json({ error: 'Grupo de Trabalho não encontrado ou inativo' }, 400)
 
+    // Revalida o snapshot do GT na transação de publicação, inclusive valores nulos.
+    guardaEscopoGt = sql`EXISTS (SELECT 1 FROM ${gruposTrabalho}
+      WHERE ${gruposTrabalho.id} = ${evento.grupoTrabalhoId}
+        AND ${gruposTrabalho.ativo} = 1
+        AND ${gruposTrabalho.regionalId} IS ${grupo.regionalId ?? null}
+        AND ${gruposTrabalho.administracaoId} IS ${grupo.administracaoId ?? null}
+        AND ${gruposTrabalho.setorId} IS ${grupo.setorId ?? null})`
     const escoposCompativeis = [eq(vinculosFuncionais.grupoTrabalhoId, evento.grupoTrabalhoId)]
     if (grupo.regionalId) escoposCompativeis.push(eq(vinculosFuncionais.regionalId, grupo.regionalId))
     if (grupo.administracaoId) escoposCompativeis.push(eq(vinculosFuncionais.administracaoId, grupo.administracaoId))
@@ -656,7 +664,12 @@ convocacoesRouter.post('/:id/publicar', async c => {
               sql`CASE WHEN ${convocacoes.updatedAt} = ${nowIso}
               AND EXISTS (SELECT 1 FROM ${eventos} WHERE ${eventos.id} = ${convocacoes.eventoId}
                 AND ${eventos.pontoAtendimentoId} IS ${evento.pontoAtendimentoId ?? null}
-                AND ${eventos.setorId} IS ${evento.setorId ?? null})
+                AND ${eventos.setorId} IS ${evento.setorId ?? null}
+                AND ${eventos.regionalId} IS ${evento.regionalId ?? null}
+                AND ${eventos.administracaoId} IS ${evento.administracaoId ?? null}
+                AND ${eventos.casaId} IS ${evento.casaId ?? null}
+                AND ${eventos.grupoTrabalhoId} IS ${evento.grupoTrabalhoId ?? null})
+              AND (${guardaEscopoGt})
               THEN ${convocacoes.status} ELSE 'ABORT_OCC' END` as any,
           })
           .where(eq(convocacoes.id, id))
