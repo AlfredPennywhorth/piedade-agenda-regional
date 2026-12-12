@@ -1,0 +1,67 @@
+name: Laboratório segurança Zod (494)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [fix/security-zod-494, develop]
+permissions:
+  contents: read
+jobs:
+  validar:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/security-zod-494'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Auditoria baseline
+        run: |
+          set +e
+          pnpm audit --prod --json > /tmp/audit-before.json
+          status=$?
+          set -e
+          echo "Baseline audit exit: $status"
+          node -e "const a=require('/tmp/audit-before.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata)"
+      - name: Gerar atualização Zod isolada
+        run: |
+          pnpm view zod@4.6.6 version dist.integrity
+          pnpm --filter @piedade/shared add --save-exact --lockfile-only --ignore-scripts zod@4.6.6
+          git diff --check
+          git diff -- packages/shared/package.json pnpm-lock.yaml
+          git diff -- packages/shared/package.json pnpm-lock.yaml > /tmp/zod.patch
+      - name: Auditoria comparativa
+        run: |
+          set +e
+          pnpm audit --prod --json > /tmp/audit-after.json
+          status=$?
+          set -e
+          echo "Updated audit exit: $status"
+          node -e "const a=require('/tmp/audit-after.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata); if(Object.values(a.advisories).some(x=>x.module_name==='zod')) process.exit(1)"
+      - name: Preservar evidências
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-zod-494
+          path: |
+            /tmp/audit-before.json
+            /tmp/audit-after.json
+            /tmp/zod.patch
+          retention-days: 3
+      - run: pnpm install --frozen-lockfile
+      - name: Preparar SQLite nativo para testes
+        run: |
+          pnpm --filter @piedade/worker rebuild better-sqlite3
+          pnpm --filter @piedade/worker exec node -e "const DB=require('better-sqlite3'); const db=new DB(':memory:'); console.log(db.prepare('SELECT 1 AS ok').get()); db.close()"
+      - run: pnpm lint
+      - name: Typecheck da migração
+        run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
