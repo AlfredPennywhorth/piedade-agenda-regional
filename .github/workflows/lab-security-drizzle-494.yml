@@ -2,7 +2,7 @@ name: Laboratório segurança Drizzle (494)
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [develop]
+    branches: [fix/security-hono-494, develop]
 permissions:
   contents: read
 jobs:
