@@ -34,7 +34,7 @@ function parts(data: Uint8Array): Map<string, Uint8Array> {
   let complete = 0
   const unzip = new Unzip(file => {
     const name = file.name
-    if (seen.size >= MAX_ENTRIES || seen.has(name) || !/^[A-Za-z0-9_./\[\]-]+$/.test(name) || name.startsWith('/') || name.split('/').some(p => p === '..' || p === '.')) fail('Entrada ZIP inválida ou duplicada')
+    if (seen.size >= MAX_ENTRIES || seen.has(name) || !/^[A-Za-z0-9_./[\]-]+$/.test(name) || name.startsWith('/') || name.split('/').some(p => p === '..' || p === '.')) fail('Entrada ZIP inválida ou duplicada')
     seen.add(name)
     if (/vba|externalLinks|embeddings|activeX|connections\.xml/i.test(name)) fail('Macros, objetos ou vínculos externos não permitidos')
     if (file.compression !== 0 && file.compression !== 8) fail('Compressão não suportada')
