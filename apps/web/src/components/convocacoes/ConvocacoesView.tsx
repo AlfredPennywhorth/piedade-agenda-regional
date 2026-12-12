@@ -851,6 +851,7 @@ export function ConvocacoesView({
             if (concluindoFluxo) {
               setFluxoConvocacaoId(null)
             }
+            void carregarDados()
           }}
         />
       )}
