@@ -46,7 +46,7 @@ describe('resolução institucional de importação', () => {
   it('exige autorização de criação mesmo quando a referência é visível', () => {
     expect(resolverRegistroAgenda2027(registro(), { ...ctx, podeCriar: () => false }).registro).toBeNull()
   })
-  it.each([{ 10: 'PA B' }, { 11: 'Sala B' }, { 12: 'Organizador A' }, { 13: 'Inexistente' }])('rejeita referência inválida ou inativa %o', campos => {
+  it.each<Record<number, string | null>>([{ 10: 'PA B' }, { 11: 'Sala B' }, { 12: 'Organizador A' }, { 13: 'Inexistente' }])('rejeita referência inválida ou inativa %o', campos => {
     expect(resolverRegistroAgenda2027(registro(campos), ctx).registro).toBeNull()
   })
   it('bloqueia referência não autorizada em campo opcional', () => {
