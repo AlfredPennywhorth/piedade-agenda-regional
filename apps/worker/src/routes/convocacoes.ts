@@ -19,6 +19,7 @@ import {
 import { ConvocacaoCreate, ConvocacaoUpdate, ConvocacaoFuncaoCreate, AcompanhamentoRsvpQuerySchema } from '@piedade/shared'
 import { executeAtomic } from '../db/batch'
 import { queriesSincronizacaoDcoAtual } from '../services/sincronizacao-dco'
+import { queriesSincronizacaoGtAtual } from '../services/sincronizacao-gt'
 import { condicaoMembroNoPaDoEvento } from '../services/projecao-convocacao-pa'
 import {
   criarAuditQuery,
@@ -635,6 +636,9 @@ convocacoesRouter.post('/:id/publicar', async c => {
       // Inclui DCO automáticos reativados após a preparação do snapshot.
       // A publicação e a reativação consultam o estado efetivo dentro do batch.
       queries.push(...queriesSincronizacaoDcoAtual(qdb, nowIso, { convocacaoId: id }))
+      if (evento.grupoTrabalhoId) {
+        queries.push(...queriesSincronizacaoGtAtual(qdb, nowIso, { convocacaoId: id }))
+      }
 
       // 3. AUDITORIA
       queries.push(
