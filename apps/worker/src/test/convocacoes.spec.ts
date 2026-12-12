@@ -253,6 +253,106 @@ describe('S06 - Convocações', () => {
     ]))
   })
 
+  async function prepararGtConcorrente() {
+    const ctx = await setupBaseData()
+    const conta = sqlite.prepare('SELECT id FROM contas_acesso WHERE membro_id = ?').get(ctx.mem1Id) as { id: string }
+    sqlite.prepare(
+      "INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'GESTOR_AGENDA', 'GRUPO_TRABALHO', ?)"
+    ).run(crypto.randomUUID(), conta.id, ctx.gtId)
+    const eventoId = crypto.randomUUID()
+    await db.insert(eventos).values({
+      id: eventoId, titulo: 'GT concorrente', modalidade: 'ONLINE',
+      inicioEm: '2090-06-01T19:00:00.000Z', fimEm: '2090-06-01T20:00:00.000Z',
+      grupoTrabalhoId: ctx.gtId, ativo: true,
+    })
+    const criada = await app.request('/api/v1/convocacoes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventoId }),
+    })
+    expect(criada.status).toBe(201)
+    const { id: convocacaoId } = await criada.json()
+    expect((await app.request(`/api/v1/convocacoes/${convocacaoId}/funcoes`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ funcaoId: ctx.f1Id }),
+    })).status).toBe(201)
+    return { ...ctx, convocacaoId }
+  }
+
+  it('GT: mudança de Regional antes do batch aborta publicação e destinatários', async () => {
+    const ctx = await prepararGtConcorrente()
+    const novaRegional = crypto.randomUUID()
+    await db.insert(regionais).values({ id: novaRegional, nome: 'Regional destino' })
+    await db.insert(vinculosFuncionais).values({
+      id: crypto.randomUUID(), membroId: ctx.mem3Id, funcaoId: ctx.f1Id,
+      regionalId: ctx.regId, ativo: true,
+    })
+    const original = db.transaction.bind(db)
+    let interceptado = false
+    db.transaction = (...args: any[]) => {
+      if (!interceptado) {
+        interceptado = true
+        sqlite.prepare('UPDATE grupos_trabalho SET regional_id = ? WHERE id = ?').run(novaRegional, ctx.gtId)
+      }
+      return original(...args)
+    }
+    try {
+      const resposta = await app.request(`/api/v1/convocacoes/${ctx.convocacaoId}/publicar`, { method: 'POST' })
+      expect(resposta.status).toBe(409)
+    } finally {
+      db.transaction = original
+    }
+    expect(interceptado).toBe(true)
+    expect(sqlite.prepare('SELECT status FROM convocacoes WHERE id = ?').get(ctx.convocacaoId))
+      .toMatchObject({ status: 'RASCUNHO' })
+    expect(sqlite.prepare('SELECT count(*) AS total FROM convocacao_destinatarios WHERE convocacao_id = ?').get(ctx.convocacaoId))
+      .toMatchObject({ total: 0 })
+    expect(sqlite.prepare("SELECT count(*) AS total FROM auditoria_logs WHERE recurso_id = ? AND acao = 'CONVOCACAO_PUBLICADA'").get(ctx.convocacaoId))
+      .toMatchObject({ total: 0 })
+  })
+
+  it.each(['antes', 'durante', 'depois'])('GT: vínculo regional cadastrado %s da publicação entra sem duplicidade', async (momento) => {
+    const ctx = await prepararGtConcorrente()
+    const vinculoId = crypto.randomUUID()
+    const gravar = () => sqlite.prepare(
+      'INSERT INTO vinculos_funcionais (id, membro_id, funcao_id, regional_id, ativo) VALUES (?, ?, ?, ?, 1)'
+    ).run(vinculoId, ctx.mem3Id, ctx.f1Id, ctx.regId)
+    const original = db.transaction.bind(db)
+    let interceptado = false
+    if (momento === 'antes') gravar()
+    if (momento === 'durante') {
+      db.transaction = (...args: any[]) => {
+        if (!interceptado) {
+          interceptado = true
+          gravar()
+        }
+        return original(...args)
+      }
+    }
+    try {
+      const resposta = await app.request(`/api/v1/convocacoes/${ctx.convocacaoId}/publicar`, { method: 'POST' })
+      expect(resposta.status).toBe(200)
+    } finally {
+      db.transaction = original
+    }
+    if (momento === 'durante') expect(interceptado).toBe(true)
+    if (momento === 'depois') {
+      const conta = sqlite.prepare('SELECT id FROM contas_acesso WHERE membro_id = ?').get(ctx.mem1Id) as { id: string }
+      sqlite.prepare(
+        "INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'ADMINISTRADOR_SISTEMA', 'REGIONAL', ?)"
+      ).run(crypto.randomUUID(), conta.id, ctx.regId)
+      const resposta = await app.request('/api/v1/vinculos-funcionais', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ membroId: ctx.mem3Id, funcaoId: ctx.f1Id, regionalId: ctx.regId, ativo: true }),
+      })
+      expect(resposta.status).toBe(201)
+    }
+    const dest = sqlite.prepare('SELECT id FROM convocacao_destinatarios WHERE convocacao_id = ? AND membro_id = ?')
+      .all(ctx.convocacaoId, ctx.mem3Id) as Array<{ id: string }>
+    expect(dest).toHaveLength(1)
+    expect(sqlite.prepare('SELECT count(*) AS total FROM convocacao_destinatario_evidencias WHERE convocacao_destinatario_id = ? AND funcao_id = ?')
+      .get(dest[0].id, ctx.f1Id)).toMatchObject({ total: 1 })
+  })
+
   it('1.0.1 impede segunda convocação para o mesmo evento', async () => {
     const ctx = await setupBaseData()
 
