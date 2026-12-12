@@ -338,8 +338,10 @@ describe('S06 - Convocações', () => {
     if (momento === 'depois') {
       const conta = sqlite.prepare('SELECT id FROM contas_acesso WHERE membro_id = ?').get(ctx.mem1Id) as { id: string }
       sqlite.prepare(
-        "INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'ADMINISTRADOR_SISTEMA', 'REGIONAL', ?)"
-      ).run(crypto.randomUUID(), conta.id, ctx.regId)
+        "INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'MASTER_SISTEMA', 'GLOBAL', NULL)"
+      ).run(crypto.randomUUID(), conta.id)
+      sqlite.prepare('UPDATE sessoes SET conta_acesso_id=? WHERE token_hash=?')
+        .run(conta.id, await hashToken(tokenSessaoAtual))
       const resposta = await app.request('/api/v1/vinculos-funcionais', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ membroId: ctx.mem3Id, funcaoId: ctx.f1Id, regionalId: ctx.regId, ativo: true }),
