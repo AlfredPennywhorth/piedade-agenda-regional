@@ -509,6 +509,49 @@ describe('ConvocacoesView', () => {
       })
     })
 
+    it('atualiza as funções da lista ao concluir a adição e a remoção no rascunho', async () => {
+      const funcaoId = '11111111-1111-1111-1111-111111111111'
+      const vinculo = { id: 'v1', convocacaoId: CONVOCACAO_ID, funcaoId, funcaoNome: 'Músico', createdAt: '2026-09-17' }
+      let vinculadas: typeof vinculo[] = []
+      vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url, options) => {
+        if (url === `/convocacoes/${CONVOCACAO_ID}/funcoes/${funcaoId}` && options?.method === 'DELETE') {
+          vinculadas = []
+          return { success: true }
+        }
+        if (url === '/funcoes') return [{ id: funcaoId, nome: 'Músico', ativo: true }]
+        if (url === `/convocacoes/${CONVOCACAO_ID}/funcoes`) return vinculadas
+        if (url === '/eventos') return mockEventos
+        if (url === '/convocacoes') return mockConvocacoes.map(conv => conv.id === CONVOCACAO_ID
+          ? { ...conv, funcoesConvocadas: vinculadas.map(item => item.funcaoNome) } : conv)
+        return []
+      })
+      vi.mocked(apiClient.postWithAuth).mockImplementation(async () => {
+        vinculadas = [vinculo]
+        return vinculo
+      })
+      render(<ConvocacoesView />)
+      fireEvent.click(await screen.findByRole('button', { name: /gerenciar funções/i }))
+      fireEvent.change(await screen.findByLabelText('Função para adicionar'), { target: { value: funcaoId } })
+      fireEvent.click(screen.getByRole('button', { name: /adicionar/i }))
+      await screen.findByText('Nenhuma função disponível para adicionar.')
+      await waitFor(() => expect(screen.getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
+      fireEvent.click(screen.getByRole('button', { name: /concluir e continuar/i }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /gerenciar funções do rascunho/i })).not.toBeInTheDocument()
+        expect(screen.getByText('Funções convocadas:').parentElement).toHaveTextContent('Músico')
+      })
+      fireEvent.click(screen.getByRole('button', { name: /gerenciar funções/i }))
+      fireEvent.click(await screen.findByRole('button', { name: /remover/i }))
+      await screen.findByText('Nenhuma função vinculada.')
+      await waitFor(() => expect(screen.getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
+      fireEvent.click(screen.getByRole('button', { name: /concluir e continuar/i }))
+      await waitFor(() => {
+        expect(screen.queryByText('Funções convocadas:')).not.toBeInTheDocument()
+        expect(screen.getByText('Minha observação rascunho')).toBeInTheDocument()
+      })
+      expect(apiClient.postWithAuth).not.toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/publicar`, expect.anything())
+    })
+
     it('deve exibir erro da API e erro de validação (ex: função já adicionada)', async () => {
       vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url) => {
         if (url === '/funcoes') return [{ id: '22222222-2222-2222-2222-222222222222', nome: 'Porteiro', ativo: true }]
