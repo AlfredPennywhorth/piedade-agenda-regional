@@ -540,15 +540,11 @@ convocacoesRouter.post('/:id/publicar', async c => {
         AND ${gruposTrabalho.regionalId} IS ${grupo.regionalId ?? null}
         AND ${gruposTrabalho.administracaoId} IS ${grupo.administracaoId ?? null}
         AND ${gruposTrabalho.setorId} IS ${grupo.setorId ?? null})`
-    const escoposCompativeis = [eq(vinculosFuncionais.grupoTrabalhoId, evento.grupoTrabalhoId)]
-    if (grupo.regionalId) escoposCompativeis.push(eq(vinculosFuncionais.regionalId, grupo.regionalId))
-    if (grupo.administracaoId) escoposCompativeis.push(eq(vinculosFuncionais.administracaoId, grupo.administracaoId))
-    if (grupo.setorId) escoposCompativeis.push(eq(vinculosFuncionais.setorId, grupo.setorId))
-    conditions.push(or(...escoposCompativeis)!)
   }
 
-  // Realiza query juntando vinculosFuncionais e membros
-  const destinatariosValidos = await db
+  // GT materializa destinatários exclusivamente no batch, evitando snapshots
+  // obsoletos de vínculos inativados ou transferidos entre leitura e gravação.
+  const destinatariosValidos = evento.grupoTrabalhoId ? [] : await db
     .select({
       membroId: membros.id,
       funcaoId: vinculosFuncionais.funcaoId,
@@ -633,11 +629,13 @@ convocacoesRouter.post('/:id/publicar', async c => {
       for (const lote of emLotes(evidenciasToInsert, 15)) {
         queries.push(qdb.insert(convocacaoDestinatarioEvidencias).values(lote))
       }
-      // Inclui DCO automáticos reativados após a preparação do snapshot.
-      // A publicação e a reativação consultam o estado efetivo dentro do batch.
-      queries.push(...queriesSincronizacaoDcoAtual(qdb, nowIso, { convocacaoId: id }))
       if (evento.grupoTrabalhoId) {
+        // Única origem de destinatários e evidências para GT: estado efetivo
+        // dos vínculos e membros dentro da transação de publicação.
         queries.push(...queriesSincronizacaoGtAtual(qdb, nowIso, { convocacaoId: id }))
+      } else {
+        // Inclui DCO automáticos reativados após a preparação do snapshot.
+        queries.push(...queriesSincronizacaoDcoAtual(qdb, nowIso, { convocacaoId: id }))
       }
 
       // 3. AUDITORIA
