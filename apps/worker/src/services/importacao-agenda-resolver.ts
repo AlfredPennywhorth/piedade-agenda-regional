@@ -1,0 +1,102 @@
+import { EventoCreate, SerieCreate, validarLinhasAgenda2027 } from '@piedade/shared'
+
+type Registro = ReturnType<typeof validarLinhasAgenda2027>['registros'][number]
+type Escopo = 'REGIONAL' | 'ADMINISTRACAO' | 'SETOR' | 'CASA' | 'GRUPO_TRABALHO'
+type Tipo = Escopo | 'LOCAL' | 'ESPACO' | 'PA' | 'TIPO_REUNIAO' | 'MEMBRO' | 'FUNCAO'
+export type ReferenciaImportacao = {
+  id: string
+  tipo: Tipo
+  nome: string
+  codigo?: string | null
+  caminho?: string | null
+  ativo: boolean
+  paiId?: string | null
+}
+export type ContextoResolucao = {
+  // O catálogo e os callbacks devem ser construídos exclusivamente no servidor.
+  catalogo: readonly ReferenciaImportacao[]
+  podeUsarReferencia: (ref: ReferenciaImportacao) => boolean
+  podeCriar: (escopo: Escopo | null, id: string | null, abrangencia: string) => boolean
+}
+type Erro = { linha: number; campo: string; mensagem: string }
+
+const camposEscopo = {
+  REGIONAL: 'regionalId', ADMINISTRACAO: 'administracaoId', SETOR: 'setorId',
+  CASA: 'casaId', GRUPO_TRABALHO: 'grupoTrabalhoId',
+} as const
+
+const normalizar = (s: string) => s.normalize('NFC').trim().toLocaleLowerCase('pt-BR')
+const texto = (r: Registro, campo: string) => {
+  const v = r.campos[campo]
+  return typeof v === 'string' ? v.trim() : ''
+}
+
+// Resolução pura, sem I/O. Não é uma autorização HTTP nem substitui a
+// revalidação server-side dos cadastros, permissões e conflitos na confirmação.
+export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) {
+  const erros: Erro[] = []
+  const erro = (campo: string, mensagem: string) => erros.push({ linha: r.linha, campo, mensagem })
+  function resolver(tipo: Tipo, valor: string, campo: string, paiId?: string) {
+    if (!valor) return null
+    const chave = normalizar(valor)
+    const candidatos = ctx.catalogo.filter(ref =>
+      ref.tipo === tipo && ref.ativo && (paiId === undefined || ref.paiId === paiId) &&
+      [ref.id, ref.nome, ref.codigo, ref.caminho].some(v => typeof v === 'string' && normalizar(v) === chave)
+    )
+    const unicos = [...new Map(candidatos.map(ref => [ref.id, ref])).values()]
+    if (unicos.length !== 1 || !ctx.podeUsarReferencia(unicos[0])) {
+      // Não distinguir inexistência, ambiguidade ou falta de acesso na resposta.
+      erro(campo, 'Referência indisponível ou não inequívoca; confira o código ou caminho autorizado')
+      return null
+    }
+    return unicos[0].id
+  }
+  const abrangencia = texto(r, 'Abrangência')
+  const escopoTexto = texto(r, 'Escopo tipo')
+  const escopo = abrangencia === 'TERRITORIAL' && Object.prototype.hasOwnProperty.call(camposEscopo, escopoTexto)
+    ? escopoTexto as Escopo : null
+  const escopoId = escopo ? resolver(escopo, texto(r, 'Escopo nome / caminho'), 'Escopo nome / caminho') : null
+  if ((abrangencia === 'TERRITORIAL' && !escopoId) || !ctx.podeCriar(escopo, escopoId, abrangencia)) {
+    erro('Escopo nome / caminho', 'Evento não autorizado ou escopo inválido')
+    return { registro: null, erros }
+  }
+  const localId = resolver('LOCAL', texto(r, 'Local'), 'Local')
+  const espacoId = localId ? resolver('ESPACO', texto(r, 'Espaço'), 'Espaço', localId) : null
+  if (!localId && texto(r, 'Espaço')) erro('Espaço', 'Local válido obrigatório')
+  const paId = escopo === 'SETOR' && escopoId
+    ? resolver('PA', texto(r, 'Ponto de atendimento'), 'Ponto de atendimento', escopoId) : null
+  if (texto(r, 'Ponto de atendimento') && !paId && escopo !== 'SETOR') erro('Ponto de atendimento', 'PA exige Setor')
+  const tipoId = resolver('TIPO_REUNIAO', texto(r, 'Tipo reunião'), 'Tipo reunião')
+  const organizadorId = resolver('MEMBRO', texto(r, 'Organizador'), 'Organizador')
+  const funcaoIds = [...new Set(r.funcoes.map(f => resolver('FUNCAO', f, 'Funções convocadas')).filter((id): id is string => id !== null))]
+  if (erros.length) return { registro: null, erros }
+  const base = {
+    titulo: texto(r, 'Título'), descricao: texto(r, 'Descrição') || null,
+    pauta: texto(r, 'Pauta') || null, observacoes: texto(r, 'Observações evento') || null,
+    modalidade: texto(r, 'Modalidade'), localId, espacoId,
+    urlOnline: texto(r, 'URL online') || null, organizadorMembroId: organizadorId,
+    ...(escopo && escopoId ? { [camposEscopo[escopo]]: escopoId } : {}),
+  }
+  const unica = texto(r, 'Recorrência') === 'UNICA'
+  // O modelo é restrito ao calendário civil de 2027 em São Paulo (UTC-03).
+  const iso = (h: string) => new Date(r.dataInicio + 'T' + h + ':00-03:00').toISOString()
+  const resultado = unica ? EventoCreate.safeParse({
+    ...base, inicioEm: iso(r.horarioInicio), fimEm: iso(r.horarioFim),
+    abrangencia, pontoAtendimentoId: paId, tipoReuniaoId: tipoId,
+    destinoUf: texto(r, 'UF destino') || null, destinoPaisCodigo: texto(r, 'País ISO2') || null,
+    destinoCidadeLocal: texto(r, 'Cidade / local destino') || null,
+  }) : SerieCreate.safeParse({
+    ...base, frequencia: texto(r, 'Recorrência'), intervalo: 1,
+    dataInicio: r.dataInicio, dataFim: r.dataFimSerie,
+    horarioInicio: r.horarioInicio, horarioFim: r.horarioFim,
+    diaSemana: r.diaSemana, diaMes: r.diaMes, posicaoSemanaMes: r.posicaoSemanaMes,
+  })
+  if (!resultado.success) {
+    for (const issue of resultado.error.issues) erro(issue.path.join('.') || 'Evento', issue.message)
+    return { registro: null, erros }
+  }
+  return { registro: { linha: r.linha, codigo: r.codigo, tipo: unica ? 'EVENTO' : 'SERIE',
+    payload: resultado.data, grupoAlternativo: texto(r, 'Grupo alternativo') || null,
+    convocacao: funcaoIds.length ? { status: 'RASCUNHO' as const, funcaoIds, observacoes: texto(r, 'Observações convocação') || null } : null,
+  }, erros }
+}
