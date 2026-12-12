@@ -538,7 +538,8 @@ describe('ConvocacoesView', () => {
       fireEvent.click(screen.getByRole('button', { name: /concluir e continuar/i }))
       await waitFor(() => {
         expect(screen.queryByRole('dialog', { name: /gerenciar funções do rascunho/i })).not.toBeInTheDocument()
-        expect(screen.getByText('Funções convocadas:').parentElement).toHaveTextContent('Músico')
+        const rascunho = screen.getByText('Minha observação rascunho').closest('li')!
+        expect(within(rascunho).getByText('Funções convocadas:').parentElement).toHaveTextContent('Músico')
       })
       fireEvent.click(screen.getByRole('button', { name: /gerenciar funções/i }))
       fireEvent.click(await screen.findByRole('button', { name: /remover/i }))
@@ -546,8 +547,8 @@ describe('ConvocacoesView', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
       fireEvent.click(screen.getByRole('button', { name: /concluir e continuar/i }))
       await waitFor(() => {
-        expect(screen.queryByText('Funções convocadas:')).not.toBeInTheDocument()
-        expect(screen.getByText('Minha observação rascunho')).toBeInTheDocument()
+        const rascunho = screen.getByText('Minha observação rascunho').closest('li')!
+        expect(within(rascunho).queryByText('Funções convocadas:')).not.toBeInTheDocument()
       })
       expect(apiClient.postWithAuth).not.toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/publicar`, expect.anything())
     })
