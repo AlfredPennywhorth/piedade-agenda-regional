@@ -601,6 +601,9 @@ describe('ConvocacoesView', () => {
       render(<ConvocacoesView />)
       const botao = await screen.findByRole('button', { name: /gerenciar funções/i })
       const fechar = async () => {
+        // fireEvent.click não transfere foco como uma ativação nativa por teclado.
+        botao.focus()
+        expect(botao).toHaveFocus()
         fireEvent.click(botao, { detail: 0 })
         const dialog = await screen.findByRole('dialog', { name: /gerenciar funções do rascunho/i })
         await waitFor(() => expect(within(dialog).getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
