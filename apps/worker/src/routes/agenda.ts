@@ -18,13 +18,12 @@ import {
 import { authMiddleware, Variables } from '../middleware/auth'
 import { executeAtomic } from '../db/batch'
 import { condicaoMembroNoPaDoEvento } from '../services/projecao-convocacao-pa'
+import { JANELA_TRANSICAO_MINUTOS, JANELA_TRANSICAO_MS, tipoConflitoTemporal, saoReunioesAlternativas } from '../services/conflitos-agenda'
 
 export const agendaRouter = new Hono<{ Variables: Variables }>()
 
 agendaRouter.use('*', authMiddleware)
 
-const JANELA_TRANSICAO_MINUTOS = 60
-const JANELA_TRANSICAO_MS = JANELA_TRANSICAO_MINUTOS * 60 * 1000
 
 const MAX_IDS_POR_CONSULTA = 80
 
@@ -92,28 +91,6 @@ type RegistroAgenda = {
   emPreparacao?: boolean
 }
 
-function tipoConflito(a: RegistroAgenda, b: RegistroAgenda): 'SOBREPOSICAO' | 'PROXIMIDADE' | null {
-  const inicioA = new Date(a.evento.inicioEm).getTime()
-  const fimA = new Date(a.evento.fimEm).getTime()
-  const inicioB = new Date(b.evento.inicioEm).getTime()
-  const fimB = new Date(b.evento.fimEm).getTime()
-
-  if (inicioA < fimB && inicioB < fimA) return 'SOBREPOSICAO'
-
-  // Eventos presenciais consecutivos no mesmo local não exigem deslocamento.
-  // Uma sobreposição real continua sendo conflito, inclusive no mesmo local.
-  if (a.evento.modalidade !== 'ONLINE' && b.evento.modalidade !== 'ONLINE' &&
-    a.evento.localId && a.evento.localId === b.evento.localId) return null
-
-  const distancia = inicioB >= fimA
-    ? inicioB - fimA
-    : inicioA >= fimB
-      ? inicioA - fimB
-      : 0
-
-  return distancia <= JANELA_TRANSICAO_MS ? 'PROXIMIDADE' : null
-}
-
 function montarMapaConflitos(records: RegistroAgenda[]) {
   // A confirmação legada aparece apenas para permitir a recusa; não
   // constitui compromisso elegível nem deve contaminar conflitos atuais.
@@ -137,13 +114,8 @@ function montarMapaConflitos(records: RegistroAgenda[]) {
       // não compromissos cumulativos. Sem grupo explícito, mantêm os conflitos normais.
       const atual = ativos[i].evento
       const seguinte = ativos[j].evento
-      if (atual.grupoEquivalenciaId &&
-        atual.grupoEquivalenciaId === seguinte.grupoEquivalenciaId &&
-        atual.pontoAtendimentoId && seguinte.pontoAtendimentoId &&
-        atual.pontoAtendimentoId !== seguinte.pontoAtendimentoId &&
-        atual.tipoReuniaoId && atual.tipoReuniaoId === seguinte.tipoReuniaoId &&
-        atual.setorId && atual.setorId === seguinte.setorId) continue
-      const tipo = tipoConflito(ativos[i], ativos[j])
+      if (saoReunioesAlternativas(atual, seguinte)) continue
+      const tipo = tipoConflitoTemporal(atual, seguinte)
       if (!tipo) continue
 
       const aId = ativos[i].evento.id
