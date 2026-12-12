@@ -553,6 +553,37 @@ describe('ConvocacoesView', () => {
       expect(apiClient.postWithAuth).not.toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/publicar`, expect.anything())
     })
 
+    it('preserva o foco no botão Gerenciar Funções ao fechar pelo Escape e atualizar a lista', async () => {
+      let recargas = 0
+      vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url) => {
+        if (url === '/eventos') return mockEventos
+        if (url === '/convocacoes') {
+          recargas += 1
+          return mockConvocacoes.map(conv => conv.id === CONVOCACAO_ID
+            ? { ...conv, funcoesConvocadas: recargas > 1 ? ['Músico'] : [] } : conv)
+        }
+        return []
+      })
+      render(<ConvocacoesView />)
+      const botao = await screen.findByRole('button', { name: /gerenciar funções/i })
+      botao.focus()
+      expect(botao).toHaveFocus()
+      // O clique com detail zero representa a ativação nativa por teclado.
+      fireEvent.click(botao, { detail: 0 })
+      const dialog = await screen.findByRole('dialog', { name: /gerenciar funções do rascunho/i })
+      await waitFor(() => expect(within(dialog).getByRole('button', { name: /concluir e continuar/i })).toBeEnabled())
+      expect(within(dialog).getByRole('button', { name: /fechar/i })).toHaveFocus()
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog', { name: /gerenciar funções do rascunho/i })).not.toBeInTheDocument()
+        const rascunho = screen.getByText('Minha observação rascunho').closest('li')!
+        expect(within(rascunho).getByText('Funções convocadas:').parentElement).toHaveTextContent('Músico')
+        expect(screen.getByRole('button', { name: /gerenciar funções/i })).toBe(botao)
+        expect(botao).toHaveFocus()
+      })
+      expect(recargas).toBeGreaterThan(1)
+    })
+
     it('deve exibir erro da API e erro de validação (ex: função já adicionada)', async () => {
       vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url) => {
         if (url === '/funcoes') return [{ id: '22222222-2222-2222-2222-222222222222', nome: 'Porteiro', ativo: true }]
