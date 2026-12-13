@@ -64,8 +64,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
-      - name: Verificar configuração de migrações sem alterar banco
+      - name: Verificar arquivos de esquema e migração sem alterar banco
         run: |
-          git ls-files | grep -E '(^|/)(drizzle\.config\.[^/]+|migrations/.*\.sql)          git diff --exit-code -- ':(glob)**/migrations/**' ':(glob)**/db/schema*'
- || true
+          git ls-files | grep -E 'drizzle[.]config|migrations/.*[.]sql' || true
           git diff --exit-code -- ':(glob)**/migrations/**' ':(glob)**/db/schema*'
