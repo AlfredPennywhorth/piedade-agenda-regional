@@ -2,7 +2,7 @@ name: Laboratório segurança Zod (494)
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [fix/security-zod-494, develop]
+    branches: [fix/security-hono-494, develop]
 permissions:
   contents: read
 jobs:
