@@ -17,7 +17,7 @@
     "@piedade/shared": "workspace:*",
     "@block65/webcrypto-web-push": "^1.0.2",
     "drizzle-orm": "^0.38.3",
-    "hono": "^4.6.17"
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241230.0",
