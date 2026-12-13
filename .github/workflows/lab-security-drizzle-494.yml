@@ -34,9 +34,12 @@ jobs:
         run: |
           pnpm view drizzle-orm@0.45.2 version dist.integrity
           pnpm --filter @piedade/worker add --save-exact --lockfile-only --ignore-scripts drizzle-orm@0.45.2
+          pnpm view shell-quote@1.11.0 version dist.integrity
+          node --input-type=module -e "import fs from 'node:fs'; const p='package.json'; const j=JSON.parse(fs.readFileSync(p,'utf8')); j.pnpm??={}; j.pnpm.overrides??={}; j.pnpm.overrides['gel>shell-quote']='1.11.0'; fs.writeFileSync(p,JSON.stringify(j,null,2)+'\\n')"
+          pnpm install --lockfile-only --ignore-scripts
           git diff --check
-          git diff -- apps/worker/package.json pnpm-lock.yaml
-          git diff -- apps/worker/package.json pnpm-lock.yaml > /tmp/drizzle.patch
+          git diff -- package.json apps/worker/package.json pnpm-lock.yaml
+          git diff -- package.json apps/worker/package.json pnpm-lock.yaml > /tmp/drizzle.patch
       - name: Auditoria comparativa
         run: |
           set +e
