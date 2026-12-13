@@ -5,6 +5,23 @@ import { CreateFuncaoSchema, UpdateFuncaoSchema } from '@piedade/shared'
 import { authMiddleware } from '../middleware/auth'
 import { exigirMasterParaEscrita } from '../middleware/master-write'
 
+// Drizzle can wrap SQLite/D1 errors with SQL and bound parameters in the outer message.
+function mensagemErroFuncao(err: unknown): string {
+  const visitados = new Set<object>()
+  let causa: unknown = err
+  while (typeof causa === 'object' && causa !== null && !visitados.has(causa)) {
+    visitados.add(causa)
+    const { message, code, cause } = causa as { message?: unknown; code?: unknown; cause?: unknown }
+    // Inspect the driver error, not the wrapper containing the query and parameters.
+    if (cause == null && (code === 'SQLITE_CONSTRAINT_UNIQUE' ||
+      (typeof message === 'string' && /UNIQUE constraint failed: funcoes\.codigo\b/i.test(message)))) {
+      return 'Já existe uma função com este código'
+    }
+    causa = cause
+  }
+  return 'Não foi possível salvar a função'
+}
+
 export const funcoesRouter = new Hono<any>()
 
 funcoesRouter.use('*', authMiddleware)
@@ -36,7 +53,7 @@ funcoesRouter.post('/', async (c) => {
     const result = await db.insert(funcoes).values({ id, ...parsed }).returning().get()
     return c.json(result, 201)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || mensagemErroFuncao(err) }, 400)
   }
 })
 
@@ -57,6 +74,6 @@ funcoesRouter.patch('/:id', async (c) => {
       
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || mensagemErroFuncao(err) }, 400)
   }
 })
