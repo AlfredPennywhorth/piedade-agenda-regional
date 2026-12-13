@@ -18,7 +18,7 @@ export type UfBrasilEnum = z.infer<typeof UfBrasil>
 
 const CODIGOS_PAIS_ISO = PAISES_ISO.map(([codigo]) => codigo) as [string, ...string[]]
 export const CodigoPaisISO2 = z.enum(CODIGOS_PAIS_ISO, {
-  errorMap: () => ({ message: 'País deve usar código ISO 3166-1 alpha-2 válido' }),
+  error: 'País deve usar código ISO 3166-1 alpha-2 válido',
 })
 export type CodigoPaisISO2Type = z.infer<typeof CodigoPaisISO2>
 

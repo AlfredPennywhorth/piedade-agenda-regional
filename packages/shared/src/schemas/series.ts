@@ -132,17 +132,17 @@ export const SerieUpdatePayload = z.discriminatedUnion('updateMode', [
   z.object({
     updateMode: z.literal('THIS'),
     fromEventId: z.string().uuid('ID do evento de origem inválido'),
-    changes: z.object(baseEvento).partial().strict('O modo THIS permite apenas campos de Evento e rejeita campos de Série (ex: dataFim, frequencia)')
+    changes: z.object(baseEvento).partial().strict()
   }),
   z.object({
     updateMode: z.literal('THIS_AND_FUTURE'),
     fromEventId: z.string().uuid('ID do evento de origem inválido'),
-    changes: z.object(baseSerie).partial().strict('Campos desconhecidos rejeitados')
+    changes: z.object(baseSerie).partial().strict()
   }),
   z.object({
     updateMode: z.literal('ALL'),
     fromEventId: z.string().uuid().optional(),
-    changes: z.object(baseSerie).partial().strict('Campos desconhecidos rejeitados')
+    changes: z.object(baseSerie).partial().strict()
   })
 ])
 
