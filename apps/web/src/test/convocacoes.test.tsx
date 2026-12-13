@@ -13,11 +13,11 @@ vi.mock('../api/apiClient', async (importOriginal) => {
   }
 })
 
-const EVENTO_ID = '33333333-3333-3333-3333-333333333333'
+const EVENTO_ID = '33333333-3333-4333-8333-333333333333'
 const EVENTO_DISPONIVEL_ID = '77777777-7777-4777-8777-777777777777'
-const CONVOCACAO_ID = '44444444-4444-4444-4444-444444444444'
+const CONVOCACAO_ID = '44444444-4444-4444-8444-444444444444'
 
-const EVENTO_PASSADO_ID = '22222222-2222-2222-2222-222222222222'
+const EVENTO_PASSADO_ID = '22222222-2222-4222-8222-222222222222'
 const INICIO_EVENTO_FUTURO = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
 const FIM_EVENTO_FUTURO = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000).toISOString()
 const INICIO_EVENTO_PASSADO = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
@@ -94,7 +94,7 @@ const mockConvocacoes = [
     updatedAt: '2026-09-17T10:00:00.000Z'
   },
   {
-    id: '55555555-5555-5555-5555-555555555555',
+    id: '55555555-5555-4555-8555-555555555555',
     eventoId: EVENTO_ID,
     status: 'PUBLICADA',
     observacoes: 'Convocação publicada',
@@ -462,7 +462,7 @@ describe('ConvocacoesView', () => {
           vinculadas = []
           return { success: true }
         }
-        if (url === '/funcoes') return [{ id: '11111111-1111-1111-1111-111111111111', nome: 'Músico', ativo: true }]
+        if (url === '/funcoes') return [{ id: '11111111-1111-4111-8111-111111111111', nome: 'Músico', ativo: true }]
         if (url === `/convocacoes/${CONVOCACAO_ID}/funcoes`) return vinculadas
         if (url === '/eventos') return mockEventos
         if (url === '/convocacoes') return mockConvocacoes
@@ -470,7 +470,7 @@ describe('ConvocacoesView', () => {
       })
       
       vi.mocked(apiClient.postWithAuth).mockImplementation(async () => {
-        vinculadas = [{ id: 'v1', convocacaoId: CONVOCACAO_ID, funcaoId: '11111111-1111-1111-1111-111111111111', createdAt: '2026-09-17' }]
+        vinculadas = [{ id: 'v1', convocacaoId: CONVOCACAO_ID, funcaoId: '11111111-1111-4111-8111-111111111111', createdAt: '2026-09-17' }]
         return vinculadas[0]
       })
 
@@ -491,11 +491,11 @@ describe('ConvocacoesView', () => {
       })
       
       const select = screen.getByLabelText('Função para adicionar')
-      fireEvent.change(select, { target: { value: '11111111-1111-1111-1111-111111111111' } })
+      fireEvent.change(select, { target: { value: '11111111-1111-4111-8111-111111111111' } })
       fireEvent.click(screen.getByRole('button', { name: /adicionar/i }))
       
       await waitFor(() => {
-        expect(apiClient.postWithAuth).toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/funcoes`, { funcaoId: '11111111-1111-1111-1111-111111111111' })
+        expect(apiClient.postWithAuth).toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/funcoes`, { funcaoId: '11111111-1111-4111-8111-111111111111' })
         expect(screen.getByText('Músico')).toBeInTheDocument()
         expect(screen.queryByText('Nenhuma função vinculada.')).not.toBeInTheDocument()
         expect(screen.getByText('Nenhuma função disponível para adicionar.')).toBeInTheDocument()
@@ -504,13 +504,13 @@ describe('ConvocacoesView', () => {
       fireEvent.click(screen.getByRole('button', { name: /remover/i }))
       
       await waitFor(() => {
-        expect(apiClient.fetchWithAuth).toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/funcoes/11111111-1111-1111-1111-111111111111`, { method: 'DELETE' })
+        expect(apiClient.fetchWithAuth).toHaveBeenCalledWith(`/convocacoes/${CONVOCACAO_ID}/funcoes/11111111-1111-4111-8111-111111111111`, { method: 'DELETE' })
         expect(screen.getByText('Nenhuma função vinculada.')).toBeInTheDocument()
       })
     })
 
     it('atualiza as funções da lista ao concluir a adição e a remoção no rascunho', async () => {
-      const funcaoId = '11111111-1111-1111-1111-111111111111'
+      const funcaoId = '11111111-1111-4111-8111-111111111111'
       const vinculo = { id: 'v1', convocacaoId: CONVOCACAO_ID, funcaoId, funcaoNome: 'Músico', createdAt: '2026-09-17' }
       let vinculadas: typeof vinculo[] = []
       vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url, options) => {
@@ -622,7 +622,7 @@ describe('ConvocacoesView', () => {
 
     it('deve exibir erro da API e erro de validação (ex: função já adicionada)', async () => {
       vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url) => {
-        if (url === '/funcoes') return [{ id: '22222222-2222-2222-2222-222222222222', nome: 'Porteiro', ativo: true }]
+        if (url === '/funcoes') return [{ id: '22222222-2222-4222-8222-222222222222', nome: 'Porteiro', ativo: true }]
         if (url === `/convocacoes/${CONVOCACAO_ID}/funcoes`) return []
         if (url === '/eventos') return mockEventos
         if (url === '/convocacoes') return mockConvocacoes
@@ -643,7 +643,7 @@ describe('ConvocacoesView', () => {
         expect(screen.getByRole('dialog', { name: /gerenciar funções do rascunho/i })).toBeInTheDocument()
       })
 
-      fireEvent.change(screen.getByLabelText('Função para adicionar'), { target: { value: '22222222-2222-2222-2222-222222222222' } })
+      fireEvent.change(screen.getByLabelText('Função para adicionar'), { target: { value: '22222222-2222-4222-8222-222222222222' } })
       fireEvent.click(screen.getByRole('button', { name: /adicionar/i }))
 
       await waitFor(() => {
@@ -701,7 +701,7 @@ describe('ConvocacoesView', () => {
       })
       fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
       await waitFor(() => {
-        expect(apiClient.postWithAuth).toHaveBeenCalledWith('/convocacoes/55555555-5555-5555-5555-555555555555/cancelar', {})
+        expect(apiClient.postWithAuth).toHaveBeenCalledWith('/convocacoes/55555555-5555-4555-8555-555555555555/cancelar', {})
       })
     })
 
