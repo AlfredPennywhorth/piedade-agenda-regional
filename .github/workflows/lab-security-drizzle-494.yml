@@ -44,7 +44,7 @@ jobs:
           status=$?
           set -e
           echo "Updated audit exit: $status"
-          node -e "const a=require('/tmp/audit-after.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata); console.log(Object.values(a.advisories).map(x=>({module:x.module_name,severity:x.severity,title:x.title,url:x.url,patched:x.patched_versions,paths:x.findings?.flatMap(f=>f.paths||[])}))); if(Object.values(a.advisories).some(x=>x.module_name==='drizzle-orm')) process.exit(1)"
+          node -e "const a=require('/tmp/audit-after.json'); if(!a.advisories || !a.metadata) process.exit(1); console.log(a.metadata); console.log(Object.values(a.advisories).map(x=>({module:x.module_name,severity:x.severity,title:x.title,url:x.url,patched:x.patched_versions,paths:x.findings?.flatMap(f=>f.paths||[])}))); if(Object.values(a.advisories).some(x=>x.module_name==='drizzle-orm' || x.severity==='critical')) process.exit(1)"
       - name: Preservar evidências
         if: always()
         uses: actions/upload-artifact@v4
@@ -66,6 +66,6 @@ jobs:
       - run: pnpm build
       - name: Verificar configuração de migrações sem alterar banco
         run: |
-          git ls-files | grep -E '(^|/)(drizzle\.config\.[^/]+|migrations/.*\.sql)
+          git ls-files | grep -E '(^|/)(drizzle\.config\.[^/]+|migrations/.*\.sql)          git diff --exit-code -- ':(glob)**/migrations/**' ':(glob)**/db/schema*'
  || true
           git diff --exit-code -- ':(glob)**/migrations/**' ':(glob)**/db/schema*'
