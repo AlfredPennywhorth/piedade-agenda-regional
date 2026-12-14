@@ -81,4 +81,40 @@ describe('Testes de Funções', () => {
     expect(await preservada.json()).toMatchObject({ codigo: 'REG_DRIZZLE_B' })
   })
 
+  it('POST sanitiza falha de banco não relacionada à unicidade', async () => {
+    sqlite.exec("CREATE TRIGGER teste_funcao_insert BEFORE INSERT ON funcoes BEGIN SELECT RAISE(ABORT, 'falha-interna-ficticia'); END")
+    try {
+      const res = await req('/api/v1/funcoes', {
+        method: 'POST',
+        body: JSON.stringify({ nome: 'ParametroFicticioPOST' })
+      })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'Não foi possível salvar a função' })
+    } finally {
+      sqlite.exec('DROP TRIGGER teste_funcao_insert')
+    }
+  })
+
+  it('PATCH sanitiza falha de banco não relacionada à unicidade', async () => {
+    const criada = await req('/api/v1/funcoes', {
+      method: 'POST',
+      body: JSON.stringify({ nome: 'Função preservada' })
+    })
+    expect(criada.status).toBe(201)
+    const { id } = await criada.json() as FuncaoResponse
+    sqlite.exec("CREATE TRIGGER teste_funcao_update BEFORE UPDATE ON funcoes BEGIN SELECT RAISE(ABORT, 'falha-interna-ficticia'); END")
+    try {
+      const res = await req(`/api/v1/funcoes/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ nome: 'ParametroFicticioPATCH' })
+      })
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({ error: 'Não foi possível salvar a função' })
+      const preservada = await req(`/api/v1/funcoes/${id}`)
+      expect(await preservada.json()).toMatchObject({ nome: 'Função preservada' })
+    } finally {
+      sqlite.exec('DROP TRIGGER teste_funcao_update')
+    }
+  })
+
 })
