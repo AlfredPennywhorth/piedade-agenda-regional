@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, or, inArray, sql, asc } from 'drizzle-orm'
 import {
@@ -199,22 +200,18 @@ convocacoesRouter.post('/', async c => {
 
     return c.json(resultConvocacao, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('CONVOCACAO_EM_EVENTO_INATIVO')) {
+    if (erroContem(err, 'CONVOCACAO_EM_EVENTO_INATIVO')) {
       return c.json({ error: 'Evento associado não existe ou inativo' }, 409)
     }
     if (
-      err.message &&
-      (
-        err.message.includes('UNIQUE constraint failed: convocacoes.evento_id') ||
-        err.message.includes('idx_convocacoes_evento_unico')
-      )
+      (erroContem(err, 'UNIQUE constraint failed: convocacoes.evento_id') || erroContem(err, 'idx_convocacoes_evento_unico'))
     ) {
       return c.json(
         { error: 'Este evento já possui convocação', code: 'CONVOCACAO_EVENTO_EXISTENTE' },
         409
       )
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -278,7 +275,7 @@ convocacoesRouter.patch('/:id', async c => {
           .where(eq(convocacoes.id, id)),
       ])
     } catch (err: any) {
-      if (err.message && err.message.includes('check_status_convocacao')) {
+      if (erroContem(err, 'check_status_convocacao')) {
         return c.json(
           { error: 'Conflito: a convocação deixou de ser um rascunho ou foi alterada por outra operação.' },
           409
@@ -290,7 +287,7 @@ convocacoesRouter.patch('/:id', async c => {
     const updated = await db.select().from(convocacoes).where(eq(convocacoes.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -372,10 +369,10 @@ convocacoesRouter.post('/:id/funcoes', async c => {
 
     return c.json(resultFuncao, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Função já adicionada a esta convocação' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -684,7 +681,7 @@ convocacoesRouter.post('/:id/publicar', async c => {
       .from(convocacaoDestinatarios).where(eq(convocacaoDestinatarios.convocacaoId, id)).get()
     return c.json({ success: true, destinatariosGerados: total.total })
   } catch (err: any) {
-    if (err.message && err.message.includes('check_status_convocacao')) {
+    if (erroContem(err, 'check_status_convocacao')) {
       return c.json(
         { error: 'Conflito: a convocação foi alterada enquanto o snapshot era processado.' },
         409
