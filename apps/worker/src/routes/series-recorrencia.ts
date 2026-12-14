@@ -558,6 +558,15 @@ seriesRecorrenciaRouter.post('/', async (c) => {
     if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco' }, 400)
     }
+    // Preserve explicit application validation messages, never raw driver errors.
+    if (err instanceof Error && err.cause == null) {
+      if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
+        return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
+      }
+      if (err.message === 'O horário de término deve ser posterior ao início da reunião.') {
+        return c.json({ error: 'O horário de término deve ser posterior ao início da reunião.' }, 400)
+      }
+    }
     return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
@@ -1285,6 +1294,15 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
     }
     if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco (ex: escopo único)' }, 400)
+    }
+    // Preserve explicit application validation messages, never raw driver errors.
+    if (err instanceof Error && err.cause == null) {
+      if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
+        return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
+      }
+      if (err.message === 'O horário de término deve ser posterior ao início da reunião.') {
+        return c.json({ error: 'O horário de término deve ser posterior ao início da reunião.' }, 400)
+      }
     }
     return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
