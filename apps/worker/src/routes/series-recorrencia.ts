@@ -560,6 +560,9 @@ seriesRecorrenciaRouter.post('/', async (c) => {
     }
     // Preserve explicit application validation messages, never raw driver errors.
     if (err instanceof Error && err.cause == null) {
+      if (/^Horário local inexistente ou ambíguo em America\/Sao_Paulo: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(err.message)) {
+        return c.json({ error: 'Horário local inexistente ou ambíguo em America/Sao_Paulo. Ajuste a data ou o horário da reunião.' }, 400)
+      }
       if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
         return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
       }
@@ -1297,6 +1300,9 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
     }
     // Preserve explicit application validation messages, never raw driver errors.
     if (err instanceof Error && err.cause == null) {
+      if (/^Horário local inexistente ou ambíguo em America\/Sao_Paulo: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(err.message)) {
+        return c.json({ error: 'Horário local inexistente ou ambíguo em America/Sao_Paulo. Ajuste a data ou o horário da reunião.' }, 400)
+      }
       if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
         return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
       }
