@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, inArray } from 'drizzle-orm'
 import { casas } from '../db/schema'
@@ -93,10 +94,10 @@ casasRouter.post('/', async (c) => {
     const result = await db.select().from(casas).where(eq(casas.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Setor vinculado não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -140,9 +141,9 @@ casasRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(casas).where(eq(casas.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Setor vinculado não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
