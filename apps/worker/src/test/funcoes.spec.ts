@@ -57,22 +57,22 @@ describe('Testes de Funções', () => {
     expect(resGet.status).toBe(404)
   })
 
-  it('rejeita código duplicado sem expor SQL na criação ou edição', async () => {
+  it('rejeita DCO duplicado sem expor SQL e permite repetir outros códigos', async () => {
     const criar = (nome: string, codigo: string) => req('/api/v1/funcoes', {
       method: 'POST',
       body: JSON.stringify({ nome, codigo })
     })
-    const primeira = await criar('Função regressão A', 'REG_DRIZZLE_A')
+    const primeira = await criar('Função regressão A', 'REG_DRIZZLE_B')
     expect(primeira.status).toBe(201)
     const segunda = await criar('Função regressão B', 'REG_DRIZZLE_B')
     expect(segunda.status).toBe(201)
     const { id } = (await segunda.json()) as FuncaoResponse
-    const duplicada = await criar('Função regressão C', 'REG_DRIZZLE_A')
+    const duplicada = await criar('Função regressão C', 'DCO')
     expect(duplicada.status).toBe(400)
     expect(await duplicada.json()).toEqual({ error: 'Já existe uma função com este código' })
     const edicao = await req(`/api/v1/funcoes/${id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ codigo: 'REG_DRIZZLE_A' })
+      body: JSON.stringify({ codigo: 'DCO' })
     })
     expect(edicao.status).toBe(400)
     expect(await edicao.json()).toEqual({ error: 'Já existe uma função com este código' })
