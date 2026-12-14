@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, gte, sql, inArray, isNotNull } from 'drizzle-orm'
 import { auditoriaLogs, administracoes, casas, eventos, gruposTrabalho, membros, seriesRecorrencia, setores, locais, espacosLocal } from '../db/schema'
@@ -551,13 +552,13 @@ seriesRecorrenciaRouter.post('/', async (c) => {
 
     return c.json({ serie: resultSerie, generatedOccurrences: eventosToInsert.length }, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -1269,7 +1270,7 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
     }
 
   } catch (err: any) {
-    if (err.message && err.message.includes('EVENTO_COM_CONVOCACAO_ATIVA')) {
+    if (erroContem(err, 'EVENTO_COM_CONVOCACAO_ATIVA')) {
       return c.json(
         {
           error:
@@ -1279,12 +1280,12 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
         409
       )
     }
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco (ex: escopo único)' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
