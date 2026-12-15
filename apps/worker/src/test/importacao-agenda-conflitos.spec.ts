@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectarAchadosImportacao, type OcorrenciaImportacao } from '../services/importacao-agenda-conflitos'
+import { detectarAchadosImportacao, LimitePublicoImportacao, type OcorrenciaImportacao } from '../services/importacao-agenda-conflitos'
 
 const base: OcorrenciaImportacao = { chave: 'a', linha: 5, titulo: 'Reunião A', escopo: 'setorId:1',
   inicioEm: '2027-01-09T12:00:00Z', fimEm: '2027-01-09T14:00:00Z',
@@ -66,6 +66,47 @@ describe('prévia de conflitos de importação', () => {
   it('mantém limite para pares que incluem importações', () => {
     const importadas = Array.from({length: 1001}, (_, i) => segundo({linha:i+5,chave:String(i),titulo:'Importada '+i,localId:null,membrosIds:[]}))
     expect(()=>detectarAchadosImportacao(importadas,[])).toThrow(/Limite de comparações/)
+  })
+  it('reutiliza público por referência, mas nunca entre requisições', () => {
+    let iteracoes = 0
+    const publico = ['m1']
+    Object.defineProperty(publico, Symbol.iterator, {value:function* (this: string[]) {
+      iteracoes++; yield* Array.prototype.values.call(this)
+    }})
+    const importadas = Array.from({length:100}, (_,i)=>segundo({
+      linha:5,chave:'serie:'+i,membrosIds:publico,
+      inicioEm:new Date(Date.UTC(2027,0,1+i,12)).toISOString(),fimEm:new Date(Date.UTC(2027,0,1+i,14)).toISOString(),
+    }))
+    expect(detectarAchadosImportacao(importadas,[]).achados).toEqual([])
+    expect(iteracoes).toBe(1)
+    publico[0]='m2'
+    expect(detectarAchadosImportacao(importadas,[{...importadas[0],linha:null,titulo:'Outro',membrosIds:['m1']}]).achados.map(a=>a.tipo)).toEqual(['OCUPACAO_LOCAL'])
+    expect(iteracoes).toBe(2)
+  })
+  it('distingue conjunto vazio compartilhado de público desconhecido', () => {
+    const vazio:string[]=[]
+    const a={...base,modalidade:'ONLINE',localId:null,membrosIds:vazio}
+    const b=segundo({modalidade:'ONLINE',localId:null,membrosIds:vazio})
+    expect(detectarAchadosImportacao([a,b],[])).toEqual({achados:[],publicoIncompleto:false})
+    expect(detectarAchadosImportacao([a,{...b,membrosIds:undefined}],[])).toEqual({achados:[],publicoIncompleto:true})
+  })
+  it('intersecta o menor público, mesmo quando o maior começa antes', () => {
+    const a={...base,modalidade:'ONLINE',localId:null,membrosIds:Array.from({length:10000},(_,i)=>'m'+i)}
+    const existentes=Array.from({length:1000},(_,i)=>segundo({linha:null,chave:'ex:'+i,modalidade:'ONLINE',localId:null,membrosIds:['outro']}))
+    expect(detectarAchadosImportacao([a],existentes).achados).toEqual([])
+    existentes[999].membrosIds=['m9999']
+    expect(detectarAchadosImportacao([a],existentes).achados.map(x=>x.tipo)).toEqual(['SOBREPOSICAO'])
+  })
+  it('aceita exatamente o orçamento de sondagens e falha sem resultado parcial na próxima', () => {
+    const a={...base,modalidade:'ONLINE',localId:null,membrosIds:Array.from({length:10000},(_,i)=>'m'+i)}
+    const outro=Array.from({length:10000},(_,i)=>'outro'+i)
+    const existentes=Array.from({length:501},(_,i)=>segundo({linha:null,chave:'ex:'+i,modalidade:'ONLINE',localId:null,membrosIds:outro}))
+    expect(detectarAchadosImportacao([a],existentes.slice(0,500)).achados).toEqual([])
+    expect(()=>detectarAchadosImportacao([a],existentes)).toThrow(LimitePublicoImportacao)
+  })
+  it('rejeita públicos distintos acima do teto de indexação, antes de construir o conjunto excedente', () => {
+    const importadas=Array.from({length:21},(_,i)=>segundo({linha:i+5,chave:String(i),membrosIds:Array.from({length:10000},(_,j)=>i+':'+j)}))
+    expect(()=>detectarAchadosImportacao(importadas,[])).toThrow(LimitePublicoImportacao)
   })
   it('rejeita intervalo inválido', () => {
     expect(() => tipos(segundo({ fimEm: 'inválido' }))).toThrow(/Intervalo/)

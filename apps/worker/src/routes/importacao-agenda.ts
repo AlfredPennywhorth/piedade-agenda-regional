@@ -4,6 +4,7 @@ import { authMiddleware, type Variables } from '../middleware/auth'
 import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos'
 import { prepararPreviaAgenda2027ComPublico, validarEntradaPrevia } from '../services/importacao-agenda-previa'
 
 export const importacaoAgendaRouter = new Hono<{ Variables: Variables }>()
@@ -34,7 +35,8 @@ importacaoAgendaRouter.post('/previa', bodyLimit({
     // O público dos compromissos existentes ainda não está projetado.
     const previa = await prepararPreviaAgenda2027ComPublico(c.get('db'), { cabecalho: [...CABECALHO_AGENDA_2027], linhas: entrada.linhas }, contexto, existentes)
     return c.json({ ...previa, conflitosExistentesVerificados: false, compromissosVisiveisConsultados: true, publicoIncompleto: true })
-  } catch {
+  } catch (e) {
+    if (e instanceof LimitePublicoImportacao) return c.json({ error: e.message, code: 'LIMITE_PUBLICO_IMPORTACAO', confirmacaoDisponivel: false }, 400)
     return c.json({ error: 'Não foi possível preparar a importação' }, 400)
   }
 })

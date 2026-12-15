@@ -7,6 +7,13 @@ export const LIMITE_OCORRENCIAS_IMPORTACAO = 10000
 export class SerieSemOcorrencias extends Error {}
 const LIMITE_COMPARACOES = 500000
 const LIMITE_ACHADOS = 10000
+// Orçamento adicional ao de pares: públicos importados e existentes têm
+// tetos de 100 mil cada. O limite de sondagens é conservador e experimental.
+const LIMITE_MEMBROS_INDEXADOS = 200000
+const LIMITE_SONDAGENS_PUBLICO = 5000000
+export class LimitePublicoImportacao extends Error {
+  constructor() { super('Limite de análise de público excedido; divida a importação') }
+}
 
 export type OcorrenciaImportacao = EventoTemporal & {
   chave: string
@@ -75,10 +82,35 @@ function assinatura(o: OcorrenciaImportacao) {
 // compromissos existentes. A API deverá filtrar dados e revalidar antes da gravação.
 export function detectarAchadosImportacao(importadas: readonly OcorrenciaImportacao[], existentes: readonly OcorrenciaImportacao[]) {
   if (importadas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new Error('Limite de ocorrências da importação excedido')
+  // Cada linha expandida compartilha a referência de público. O cache é
+  // exclusivamente desta execução, sem compartilhar dados entre requisições.
+  const publicos = new WeakMap<readonly string[], Set<string>>()
+  let indexados = 0, sondagens = 0
+  function conjunto(ids: readonly string[] | undefined) {
+    if (!ids) return null
+    let membros = publicos.get(ids)
+    if (!membros) {
+      indexados += ids.length
+      if (indexados > LIMITE_MEMBROS_INDEXADOS) throw new LimitePublicoImportacao()
+      membros = new Set(ids)
+      publicos.set(ids, membros)
+    }
+    return membros
+  }
+  function intersecta(a: Set<string>, b: Set<string>) {
+    if (a === b) return a.size > 0
+    const menor = a.size <= b.size ? a : b
+    const maior = menor === a ? b : a
+    for (const id of menor) {
+      if (++sondagens > LIMITE_SONDAGENS_PUBLICO) throw new LimitePublicoImportacao()
+      if (maior.has(id)) return true
+    }
+    return false
+  }
   const todos = [...importadas, ...existentes].map(o => {
     const inicio = Date.parse(o.inicioEm), fim = Date.parse(o.fimEm)
     if (!Number.isFinite(inicio) || !Number.isFinite(fim) || fim <= inicio) throw new Error('Intervalo inválido na prévia')
-    return { o, inicio, fim, assinatura: assinatura(o), membros: o.membrosIds ? new Set(o.membrosIds) : null }
+    return { o, inicio, fim, assinatura: assinatura(o), membros: conjunto(o.membrosIds) }
   }).sort((a, b) => a.inicio - b.inicio)
   // Índice do próximo item importado: compromissos existentes jamais percorrem
   // outros existentes, mesmo em janelas densas. A ordem temporal permanece igual.
@@ -109,8 +141,8 @@ export function detectarAchadosImportacao(importadas: readonly OcorrenciaImporta
       if (tipo === 'SOBREPOSICAO' && a.o.modalidade !== 'ONLINE' && b.o.modalidade !== 'ONLINE' &&
         a.o.localId && a.o.localId === b.o.localId &&
         (!a.o.espacoId || !b.o.espacoId || a.o.espacoId === b.o.espacoId)) emitir('OCUPACAO_LOCAL')
-      if (a.membros && b.membros && [...a.membros].some(id => b.membros!.has(id)) &&
-        !saoReunioesAlternativas(a.o, b.o)) emitir(tipo)
+      if (a.membros && b.membros && !saoReunioesAlternativas(a.o, b.o) &&
+        intersecta(a.membros, b.membros)) emitir(tipo)
     }
   }
   return { achados, publicoIncompleto: todos.some(x => x.membros === null) }

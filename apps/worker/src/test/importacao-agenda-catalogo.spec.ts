@@ -1,4 +1,4 @@
-import { beforeAll, afterAll, describe, expect, it } from 'vitest'
+import { beforeAll, afterAll, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { Hono } from 'hono'
@@ -6,6 +6,8 @@ import * as schema from '../db/schema'
 import { setupDb } from './setup'
 import { criarSessaoAutenticadaTeste, mesclarAutorizacao } from './auth-test-helper'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import * as previaService from '../services/importacao-agenda-previa'
+import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos'
 import { importacaoAgendaRouter } from '../routes/importacao-agenda'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
 import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
@@ -60,6 +62,17 @@ describe('catálogo institucional de importação', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({erros:[],totalOcorrencias:1,confirmacaoDisponivel:false,conflitosExistentesVerificados:false})
     expect(sqlite.prepare('SELECT count(*) AS n FROM eventos').get()).toEqual(antes)
+  })
+  it('retorna falha controlada sem prévia parcial ao exceder orçamento de público', async () => {
+    const spy=vi.spyOn(previaService,'prepararPreviaAgenda2027ComPublico').mockRejectedValueOnce(new LimitePublicoImportacao())
+    const antes=sqlite.prepare('SELECT count(*) AS n FROM eventos').get()
+    try {
+      const res=await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({error:'Limite de análise de público excedido; divida a importação',code:'LIMITE_PUBLICO_IMPORTACAO',confirmacaoDisponivel:false})
+      expect(sqlite.prepare('SELECT count(*) AS n FROM eventos').get()).toEqual(antes)
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally { spy.mockRestore() }
   })
   it.each([['Setor 3','Local 8',true],['Setor 6','Local 9',false]] as const)('normaliza escopo sem ampliar autorização: %s',async (setor,local,permitido) => {
     const payload = entrada(setor,local)

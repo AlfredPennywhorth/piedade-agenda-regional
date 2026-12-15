@@ -22,6 +22,13 @@ Status: proposta técnica, sem endpoint de confirmação, migração ou autoriza
 
 Registrar ator, instante UTC, versão do contrato, digest, chave do lote, contagens e IDs criados em acesso restrito; não registrar células completas, contatos ou tokens. Em falha de batch, verificar ausência de resíduos e manter somente diagnóstico sanitizado fora da transação. Reversão posterior de lote confirmado é procedimento separado, com autorização explícita, verificação de dependências e auditoria; não confundir com rollback atômico de falha.
 
+## Limites de análise da prévia
+
+- A projeção de público é realizada por linha; ocorrências da mesma série reutilizam o conjunto indexado somente durante a chamada do detector. Um conjunto vazio é distinto de público desconhecido. Nenhum cache atravessa requisições.
+- Além dos limites de ocorrências, pares e achados, a análise limita a indexação a 200 mil entradas de público (100 mil importadas e 100 mil existentes) e a 5 milhões de sondagens individuais de pertinência. A interseção percorre o menor conjunto, sem cópia transitória, e ignora alternativas institucionais antes de sondar público.
+- Ao exceder o orçamento, rejeitar a prévia completa com código controlado e orientar a divisão da planilha; não retornar resultados parciais como se fossem completos. São tetos conservadores de trabalho, não garantias dos recursos disponíveis em produção.
+- O laboratório sintético executado no runtime D1 local comprova 3.650 ocorrências, 10 indexações, 100 mil entradas indexadas e interrupção controlada de um cenário denso disjunto. Não representa medição dos limites de CPU/memória do Worker de produção.
+
 ## Gates para implementação
 
 1. Revisar serviços atuais de criação, schema D1 e limites documentados; decidir estratégia de guarda atômica com prova no banco isolado.

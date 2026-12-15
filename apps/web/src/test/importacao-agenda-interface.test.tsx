@@ -80,6 +80,14 @@ describe('Interface de pré-validação XLSX', () => {
     selecionar()
     expect(await screen.findByText(/Linha 5 — Local: Referência indisponível/)).toBeInTheDocument()
   })
+  it('orienta divisão do lote ao exceder orçamento de público e mantém confirmação bloqueada', async () => {
+    vi.mocked(fetchWithAuth).mockRejectedValue(new ApiError(400, 'Limite', {code:'LIMITE_PUBLICO_IMPORTACAO',confirmacaoDisponivel:false}))
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(/Divida a planilha e analise novamente/)).toBeInTheDocument()
+    expect(screen.queryByText(/Alertas de conflitos/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
+  })
   it('cancela requisição ao fechar painel', async () => {
     vi.mocked(fetchWithAuth).mockImplementation(() => new Promise(() => {}))
     const { unmount } = render(<ImportacaoAgenda2027 />)
