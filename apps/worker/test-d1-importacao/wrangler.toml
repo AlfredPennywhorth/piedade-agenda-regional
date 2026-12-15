@@ -1,0 +1,11 @@
+name = "agenda-importacao-lab-local"
+main = "worker.ts"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "agenda-importacao-lab-local"
+database_id = "00000000-0000-4000-8000-000000000000"
+preview_database_id = "00000000-0000-4000-8000-000000000000"
+remote = false
