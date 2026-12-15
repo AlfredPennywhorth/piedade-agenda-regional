@@ -26,6 +26,7 @@ function ambiente() {
   sqlite.prepare('INSERT INTO membros (id,nome,casa_id,ativo) VALUES (?,?,?,1)').run(ator,'Ator fictício',id(7))
   sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,endereco,numero,cidade,uf) VALUES (?,?,'SETOR',?,'Rua Teste','1','São Paulo','SP')").run(local,'Local teste',setor)
   sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?)').run(funcao,'Função teste','IMP_TESTE')
+  sqlite.exec('CREATE TABLE lab_importacao_recibos (namespace TEXT NOT NULL,lote TEXT NOT NULL,digest TEXT NOT NULL,resultado TEXT NOT NULL,PRIMARY KEY(namespace,lote)); CREATE TABLE lab_importacao_estado (id INTEGER PRIMARY KEY,versao INTEGER NOT NULL); INSERT INTO lab_importacao_estado VALUES (1,1); CREATE TABLE lab_importacao_guardas (ok INTEGER NOT NULL CHECK(ok=1));')
   return {sqlite,db:drizzle(sqlite,{schema})}
 }
 const tabelas = ['series_recorrencia','eventos','convocacoes','convocacao_funcoes','auditoria_logs','convocacao_destinatarios']
@@ -51,6 +52,23 @@ describe('Executor de importação — schema real em SQLite isolado', () => {
       const antes = snapshot()
       sqlite.exec("CREATE TRIGGER lab_falha_audit BEFORE INSERT ON auditoria_logs WHEN NEW.acao='CONVOCACAO_CRIADA' BEGIN SELECT RAISE(ABORT,'falha fictícia'); END;")
       await expect(executarImportacaoLaboratorio(db,registros(),ator)).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
+    } finally {sqlite.close()}
+  })
+})
+
+describe('Recibo e guarda integrados ao executor isolado', () => {
+  it('recupera o recibo original e rejeita digest divergente; reverte lote com versão obsoleta', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      const controle = { namespace:'teste/2027', lote:'lote-a', digest:'a'.repeat(64), versao:1 }
+      const primeiro = await executarImportacaoLaboratorio(db,registros(),ator,controle)
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      expect(await executarImportacaoLaboratorio(db,registros(),ator,controle)).toEqual(primeiro)
+      await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,digest:'b'.repeat(64)})).rejects.toThrow('CONTEUDO_DIFERENTE')
+      sqlite.exec('UPDATE lab_importacao_estado SET versao=2 WHERE id=1')
+      await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,lote:'lote-b'})).rejects.toThrow()
       expect(snapshot()).toEqual(antes)
     } finally {sqlite.close()}
   })
