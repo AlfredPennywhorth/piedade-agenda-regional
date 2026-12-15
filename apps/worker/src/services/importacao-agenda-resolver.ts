@@ -16,6 +16,7 @@ export type ContextoResolucao = {
   // O catálogo e os callbacks devem ser construídos exclusivamente no servidor.
   catalogo: readonly ReferenciaImportacao[]
   podeUsarReferencia: (ref: ReferenciaImportacao) => boolean
+  podeOrganizar?: (membroId: string, escopo: Escopo | null, escopoId: string | null, abrangencia: string) => boolean
   podeCriar: (escopo: Escopo | null, id: string | null, abrangencia: string) => boolean
 }
 type Erro = { linha: number; campo: string; mensagem: string }
@@ -68,6 +69,9 @@ export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) 
   if (texto(r, 'Ponto de atendimento') && !paId && escopo !== 'SETOR') erro('Ponto de atendimento', 'PA exige Setor')
   const tipoId = resolver('TIPO_REUNIAO', texto(r, 'Tipo reunião'), 'Tipo reunião')
   const organizadorId = resolver('MEMBRO', texto(r, 'Organizador'), 'Organizador')
+  if (organizadorId && ctx.podeOrganizar && !ctx.podeOrganizar(organizadorId, escopo, escopoId, abrangencia)) {
+    erro('Organizador', 'Referência indisponível ou não inequívoca; confira o código ou caminho autorizado')
+  }
   const funcaoIds = [...new Set(r.funcoes.map(f => resolver('FUNCAO', f, 'Funções convocadas')).filter((id): id is string => id !== null))]
   if (erros.length) return { registro: null, erros }
   const base = {
