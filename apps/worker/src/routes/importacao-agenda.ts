@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { authMiddleware, type Variables } from '../middleware/auth'
 import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
+import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
 import { prepararPreviaAgenda2027, validarEntradaPrevia } from '../services/importacao-agenda-previa'
 
@@ -27,10 +28,11 @@ importacaoAgendaRouter.post('/previa', bodyLimit({
   })
   try {
     const contexto = await carregarCatalogoImportacao(c.get('db'), c.get('membroId'), pedidos)
-    // Ainda não montado na aplicação: falta projeção autorizada dos eventos
-    // existentes, validação de elegibilidade e testes de integração.
-    const previa = prepararPreviaAgenda2027({ cabecalho: [...CABECALHO_AGENDA_2027], linhas: entrada.linhas }, contexto, [])
-    return c.json({ ...previa, conflitosExistentesVerificados: false, publicoIncompleto: true })
+    const existentes = await carregarCompromissosImportacao(c.get('db'), c.get('contextoPermissoes'))
+    // Consulta limitada aos eventos visíveis; não certifica ausência global de conflitos.
+    // O público elegível ainda não está projetado e a confirmação permanece bloqueada.
+    const previa = prepararPreviaAgenda2027({ cabecalho: [...CABECALHO_AGENDA_2027], linhas: entrada.linhas }, contexto, existentes)
+    return c.json({ ...previa, conflitosExistentesVerificados: false, compromissosVisiveisConsultados: true, publicoIncompleto: true })
   } catch {
     return c.json({ error: 'Não foi possível preparar a importação' }, 400)
   }
