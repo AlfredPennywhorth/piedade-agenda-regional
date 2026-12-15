@@ -48,4 +48,24 @@ describe('leitor XLSX agenda 2027', () => {
   it('rejeita arquivo não ZIP', () => {
     expect(() => lerAgenda2027Xlsx(strToU8('não é planilha'))).toThrow(/XLSX/)
   })
+  it('rejeita ZIP truncado mesmo quando as partes locais estão completas', () => {
+    const data = workbook()
+    expect(() => lerAgenda2027Xlsx(data.subarray(0, data.length - 22))).toThrow(/Diretório ZIP/)
+  })
+  it('rejeita CRC divergente no diretório central', () => {
+    const data = workbook()
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const central = view.getUint32(data.length - 6, true)
+    expect(view.getUint32(central, true)).toBe(0x02014b50)
+    view.setUint32(central + 16, view.getUint32(central + 16, true) ^ 1, true)
+    expect(() => lerAgenda2027Xlsx(data)).toThrow(/Integridade ZIP/)
+  })
+  it('rejeita entrada marcada como criptografada', () => {
+    const data = workbook()
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+    const central = view.getUint32(data.length - 6, true)
+    view.setUint16(central + 8, view.getUint16(central + 8, true) | 1, true)
+    expect(() => lerAgenda2027Xlsx(data)).toThrow(/protegida/)
+  })
+
 })
