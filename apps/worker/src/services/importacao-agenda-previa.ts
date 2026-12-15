@@ -1,0 +1,58 @@
+import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
+import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
+import { expandirImportacao, detectarAchadosImportacao, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
+
+type Celula = string | number | null
+const LIMITE_TEXTO_TOTAL = 2 * 1024 * 1024
+
+// Somente dados de células. Nenhuma permissão, ID resolvido ou projeção
+// de público recebida do cliente é aceita como contexto de confiança.
+export function validarEntradaPrevia(entrada: unknown): { cabecalho: Celula[]; linhas: Celula[][] } {
+  if (!entrada || typeof entrada !== 'object' || Array.isArray(entrada)) throw new Error('Entrada de importação inválida')
+  const obj = entrada as Record<string, unknown>
+  if (Object.keys(obj).some(k => k !== 'cabecalho' && k !== 'linhas')) throw new Error('Campos de entrada não permitidos')
+  const { cabecalho, linhas } = obj
+  const largura = CABECALHO_AGENDA_2027.length
+  if (!Array.isArray(cabecalho) || cabecalho.length !== largura ||
+      !Array.isArray(linhas) || linhas.length > LIMITE_LINHAS_AGENDA_2027) throw new Error('Dimensões de importação inválidas')
+  let total = 0
+  function linha(v: unknown): Celula[] {
+    if (!Array.isArray(v) || v.length > largura) throw new Error('Linha de importação inválida')
+    return Array.from(v, (c: unknown) => {
+      if (c === null || (typeof c === 'number' && Number.isFinite(c))) return c
+      if (typeof c !== 'string' || c.length > 10000) throw new Error('Célula de importação inválida')
+      total += c.length
+      if (total > LIMITE_TEXTO_TOTAL) throw new Error('Limite de texto da importação excedido')
+      return c
+    })
+  }
+  return { cabecalho: linha(cabecalho), linhas: linhas.map(linha) }
+}
+
+// Serviço puro, não é uma rota HTTP. O chamador autenticado deverá construir
+// contexto e compromissos autorizados no servidor e limitar o corpo HTTP
+// antes de decodificar JSON. Não retorna payloads resolvidos ou IDs privados.
+export function prepararPreviaAgenda2027(entrada: unknown, contexto: ContextoResolucao,
+  existentes: readonly OcorrenciaImportacao[]) {
+  const { cabecalho, linhas } = validarEntradaPrevia(entrada)
+  const estrutural = validarLinhasAgenda2027(cabecalho, linhas)
+  const erros = [...estrutural.erros]
+  const resolvidos: NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>[] = []
+  for (const r of estrutural.registros) {
+    const resultado = resolverRegistroAgenda2027(r, contexto)
+    erros.push(...resultado.erros)
+    if (resultado.registro) resolvidos.push(resultado.registro)
+  }
+  const ocorrencias = expandirImportacao(resolvidos)
+  const conflitos = detectarAchadosImportacao(ocorrencias, existentes)
+  return {
+    erros,
+    linhasValidas: resolvidos.map(r => ({ linha: r.linha, tipo: r.tipo, possuiConvocacao: r.convocacao !== null })),
+    totalOcorrencias: ocorrencias.length,
+    achados: conflitos.achados,
+    publicoIncompleto: conflitos.publicoIncompleto,
+    // A prévia não é autorização de gravação. Mesmo sem erros,
+    // confirmação, projeção de público e revalidação são etapas separadas.
+    confirmacaoDisponivel: false as const,
+  }
+}
