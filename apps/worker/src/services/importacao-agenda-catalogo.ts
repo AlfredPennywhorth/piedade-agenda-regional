@@ -1,6 +1,6 @@
 import { eq, and, isNull } from 'drizzle-orm'
 import * as s from '../db/schema'
-import { carregarContextoPermissoes, obterEscoposTerritoriaisVisiveis, podeGerenciarAgendaNoEscopo, obterRegionalGestaoAgendaExterna, podeCriarAgendaExterna } from '../security/permissoes'
+import { carregarContextoPermissoes, obterEscoposTerritoriaisVisiveis, podeGerenciarAgendaNoEscopo, obterRegionalGestaoAgendaExterna, podeCriarAgendaExterna, podeDelegarOrganizadorSerie } from '../security/permissoes'
 import type { ContextoResolucao, ReferenciaImportacao } from './importacao-agenda-resolver'
 
 type Escopo = 'REGIONAL' | 'ADMINISTRACAO' | 'SETOR' | 'CASA' | 'GRUPO_TRABALHO'
@@ -42,13 +42,17 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
     if (p) incluir('GRUPO_TRABALHO', g, p)
   }
   const permitidos = new Set<string>()
+  const delegaveis = new Set<string>()
   const normalizar = (v: string) => v.normalize('NFC').trim().toLocaleLowerCase('pt-BR')
   for (const pedido of escoposSolicitados) {
     const matches = catalogo.filter(r => r.tipo === pedido.tipo && [r.id, r.nome, r.codigo, r.caminho].some(v => typeof v === 'string' && normalizar(v) === normalizar(pedido.valor)))
     if (matches.length !== 1) continue
     const r = matches[0]
     const k = chave(r.tipo, r.id)
-    if (!permitidos.has(k) && visivel(pedido.tipo, r.id) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id)) permitidos.add(k)
+    if (!permitidos.has(k) && visivel(pedido.tipo, r.id) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id)) {
+      permitidos.add(k)
+      if (podeDelegarOrganizadorSerie(contexto) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id, false)) delegaveis.add(k)
+    }
   }
   const [ls, es, ps, ts] = await Promise.all([
     db.select({ id: s.locais.id, nome: s.locais.nome, escopoTipo: s.locais.escopoTipo, escopoId: s.locais.escopoId }).from(s.locais).where(and(eq(s.locais.ativo, true), isNull(s.locais.proprietarioMembroId))).all(),
@@ -102,8 +106,11 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
   for (const [id, escopos] of organizadores) if (escopos.size) referencias.add(chave('MEMBRO', id))
   return {
     catalogo,
-    podeOrganizar: (id, tipo, escopoId, abrangencia) => organizadores.get(id)?.has(
-      abrangencia === 'TERRITORIAL' && tipo && escopoId ? chave(tipo, escopoId) : 'EXTERNA') ?? false,
+    podeOrganizar: (id, tipo, escopoId, abrangencia) => {
+      const alvo = abrangencia === 'TERRITORIAL' && tipo && escopoId ? chave(tipo, escopoId) : 'EXTERNA'
+      if (!organizadores.get(id)?.has(alvo)) return false
+      return id === membroId || (alvo === 'EXTERNA' ? externa : delegaveis.has(alvo))
+    },
     podeUsarReferencia: r => permitidos.has(chave(r.tipo, r.id)) || referencias.has(chave(r.tipo, r.id)),
     podeCriar: (tipo, id, abrangencia) => abrangencia === 'TERRITORIAL' ? !!tipo && !!id && permitidos.has(chave(tipo, id)) : (abrangencia === 'NACIONAL' || abrangencia === 'INTERNACIONAL') && externa,
   }
