@@ -45,6 +45,24 @@ describe('prévia de conflitos de importação', () => {
     const importada = { ...base, inicioEm: '2027-01-05T12:00:00Z', fimEm: '2027-01-05T14:00:00Z' }
     expect(detectarAchadosImportacao([importada], existentes).achados).toEqual([])
   })
+  it('ignora 10 mil existentes densos e preserva pares relevantes anteriores, posteriores e empatados', () => {
+    let leiturasLinha = 0
+    const existentes = Array.from({length: 10000}, (_, i) => Object.defineProperty(segundo({
+      linha:null, chave:'existente:'+i, titulo:'Existente '+i,
+      inicioEm:'2027-01-01T12:00:00Z', fimEm:'2027-01-01T14:00:00Z',
+    }), 'linha', {get:()=>{leiturasLinha++;return null}}))
+    expect(detectarAchadosImportacao([base], existentes).achados).toEqual([])
+    // Mede trabalho, não tempo de parede: o laço quadrático anterior
+    // fazia quase 100 milhões de leituras de linha neste cenário.
+    expect(leiturasLinha).toBeLessThan(50000)
+    const anterior = segundo({linha:null, chave:'anterior', inicioEm:'2027-01-09T10:00:00Z'})
+    const empate = segundo({linha:null, chave:'empate'})
+    const posterior = segundo({linha:null, chave:'posterior', inicioEm:'2027-01-09T15:00:00Z', fimEm:'2027-01-09T16:00:00Z', localId:'outro'})
+    const misto = [anterior, empate, posterior]
+    expect(detectarAchadosImportacao([base], [...existentes, ...misto]).achados.map(a=>a.tipo))
+      .toEqual(['OCUPACAO_LOCAL','SOBREPOSICAO','OCUPACAO_LOCAL','SOBREPOSICAO','PROXIMIDADE'])
+    expect(detectarAchadosImportacao([base], [...existentes, ...misto])).toEqual(detectarAchadosImportacao([base], misto))
+  })
   it('mantém limite para pares que incluem importações', () => {
     const importadas = Array.from({length: 1001}, (_, i) => segundo({linha:i+5,chave:String(i),titulo:'Importada '+i,localId:null,membrosIds:[]}))
     expect(()=>detectarAchadosImportacao(importadas,[])).toThrow(/Limite de comparações/)

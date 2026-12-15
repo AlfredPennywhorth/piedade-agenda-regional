@@ -13,7 +13,7 @@ type EscopoEvento = {
 
 // Projeção somente leitura, baseada nas regras de publicação de develop
 // (PR #491 e DCO). Não materializa destinatários ou evidências.
-// Ainda não integrada ao endpoint: requer testes de paridade e reconciliação.
+// A prévia não substitui a revalidação de autorização e de estado na gravação.
 export async function projetarDestinatariosImportacao(db: any, evento: EscopoEvento, idsFuncoes: readonly string[]): Promise<string[]> {
   if (evento.abrangencia && evento.abrangencia !== 'TERRITORIAL') throw new Error('Convocação externa não suportada')
   const ids = [...new Set(idsFuncoes)]
@@ -21,6 +21,10 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
   if (ids.length > 80) throw new Error('Limite de funções por projeção excedido')
   const escopos = [evento.regionalId, evento.administracaoId, evento.setorId, evento.casaId, evento.grupoTrabalhoId].filter(Boolean)
   if (escopos.length !== 1) throw new Error('Escopo de convocação inválido')
+  // A publicação rejeita a seleção inteira se uma função foi removida/inativada.
+  const ativas = await db.select({ id: funcoes.id }).from(funcoes)
+    .where(and(inArray(funcoes.id, ids), eq(funcoes.ativo, true))).all()
+  if (ativas.length !== ids.length) throw new Error('Função convocada indisponível')
   const conditions = [eq(v.ativo, true), eq(membros.ativo, true), eq(funcoes.ativo, true), inArray(v.funcaoId, ids)]
   if (evento.pontoAtendimentoId) {
     const casasPa = db.select({ id: casas.id }).from(casas).where(and(eq(casas.ativo, true), eq(casas.pontoAtendimentoId, evento.pontoAtendimentoId)))

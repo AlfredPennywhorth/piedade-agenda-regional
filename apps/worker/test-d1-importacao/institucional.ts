@@ -3,6 +3,7 @@ import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { EventoCreate, SerieCreate } from '@piedade/shared'
 import { executarImportacaoLaboratorio, digestLaboratorio } from '../src/test/importacao-agenda-executor-lab'
 import { ensaiarAutorizacaoRealLaboratorio } from '../src/test/importacao-agenda-autorizacao-lab'
+import { ensaiarParidadeInstitucional } from '../src/test/importacao-agenda-paridade-lab'
 import { instalarVersionamentoLaboratorio } from '../src/test/importacao-agenda-versionamento-lab'
 
 export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
@@ -84,5 +85,7 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
   await binding.prepare("INSERT INTO perfis_acesso (codigo,nome,descricao) VALUES ('GESTOR_AGENDA','Gestor de Agenda','Fixture isolado')").run()
   const autorizacaoReal = await ensaiarAutorizacaoRealLaboratorio(adapter,ator,setor,id(8),id(9),snapshotEscritas)
   assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade após autorização')
-  return {autorizacaoReal,concorrenciaVersionada:true,ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
+  const paridadeInstitucional = await ensaiarParidadeInstitucional(drizzle(binding))
+  assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade após paridade')
+  return {paridadeInstitucional,autorizacaoReal,concorrenciaVersionada:true,ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
 }

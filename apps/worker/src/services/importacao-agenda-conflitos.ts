@@ -80,14 +80,21 @@ export function detectarAchadosImportacao(importadas: readonly OcorrenciaImporta
     if (!Number.isFinite(inicio) || !Number.isFinite(fim) || fim <= inicio) throw new Error('Intervalo inválido na prévia')
     return { o, inicio, fim, assinatura: assinatura(o), membros: o.membrosIds ? new Set(o.membrosIds) : null }
   }).sort((a, b) => a.inicio - b.inicio)
+  // Índice do próximo item importado: compromissos existentes jamais percorrem
+  // outros existentes, mesmo em janelas densas. A ordem temporal permanece igual.
+  const proximaImportada = new Array<number>(todos.length + 1)
+  proximaImportada[todos.length] = todos.length
+  for (let i = todos.length - 1; i >= 0; i--) {
+    proximaImportada[i] = todos[i].o.linha !== null ? i : proximaImportada[i + 1]
+  }
   const achados: AchadoImportacao[] = []
   let comparacoes = 0
   for (let i = 0; i < todos.length; i++) {
     const a = todos[i]
-    for (let j = i + 1; j < todos.length; j++) {
+    const avancar = (j: number) => a.o.linha === null ? proximaImportada[j + 1] : j + 1
+    for (let j = avancar(i); j < todos.length; j = avancar(j)) {
       const b = todos[j]
       if (b.inicio > a.fim + JANELA_TRANSICAO_MS) break
-      if (a.o.linha === null && b.o.linha === null) continue
       if (++comparacoes > LIMITE_COMPARACOES) throw new Error('Limite de comparações excedido; divida a importação')
       const emitir = (tipo: AchadoImportacao['tipo']) => {
         const primeiro = a.o.linha !== null ? a.o : b.o

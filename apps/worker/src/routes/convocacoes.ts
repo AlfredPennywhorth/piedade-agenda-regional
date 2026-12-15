@@ -1,6 +1,6 @@
 import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
-import { eq, and, or, inArray, sql, asc } from 'drizzle-orm'
+import { eq, and, or, inArray, sql, asc, isNull } from 'drizzle-orm'
 import {
   convocacoes,
   convocacaoFuncoes,
@@ -487,7 +487,7 @@ convocacoesRouter.post('/:id/publicar', async c => {
     // A regra de Casa ativa aplica-se ao DCO automático; vínculos comuns/manuais
     // mantêm a correspondência direta, sem herança territorial.
     conditions.push(eq(vinculosFuncionais.casaId, evento.casaId))
-    conditions.push(or(sql`${funcoes.codigo} != 'DCO'`,
+    conditions.push(or(isNull(funcoes.codigo), sql`${funcoes.codigo} != 'DCO'`,
       and(eq(vinculosFuncionais.casaId, membros.casaId), inArray(vinculosFuncionais.casaId, casasAtivas)))!)
   } else if (evento.setorId) {
     const casasDoSetor = db.select({ id: casas.id }).from(casas)
