@@ -6,6 +6,7 @@ import * as schema from '../db/schema'
 import { setupDb } from './setup'
 import { executarImportacaoLaboratorio, digestLaboratorio, executarRevalidadoLaboratorio } from './importacao-agenda-executor-lab'
 
+import { ensaiarAutorizacaoRealLaboratorio } from './importacao-agenda-autorizacao-lab'
 import { instalarVersionamentoLaboratorio } from './importacao-agenda-versionamento-lab'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0')
@@ -186,6 +187,34 @@ describe('Identidade de linha entre lotes', () => {
       sqlite.exec("CREATE TRIGGER lab_falha_audit BEFORE INSERT ON auditoria_logs WHEN NEW.acao='CONVOCACAO_CRIADA' BEGIN SELECT RAISE(ABORT,'falha fictícia'); END;")
       await expect(executarImportacaoLaboratorio(db,novo,ator,{...controle,lote:'b',versao:versao(),digest:await digestLaboratorio(novo,ator,namespace)})).rejects.toThrow()
       expect(snapshot()).toEqual(antes)
+    } finally {sqlite.close()}
+  })
+})
+
+describe('Concorrência versionada e autorização institucional real', () => {
+  it('nega o concorrente obsoleto e permite replay somente após nova versão', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      instalarVersionamentoLaboratorio(sqlite)
+      const entrada = registros(), namespace = 'teste/2027'
+      const controle = {namespace,lote:'concorrente',digest:await digestLaboratorio(entrada,ator,namespace),versao:1}
+      const resultados = await Promise.allSettled([executarImportacaoLaboratorio(db,entrada,ator,controle),executarImportacaoLaboratorio(db,entrada,ator,controle)])
+      expect(resultados.filter(r=>r.status==='fulfilled')).toHaveLength(1)
+      const vencedor = resultados.find(r=>r.status==='fulfilled')
+      if (vencedor?.status!=='fulfilled') throw new Error('Sem vencedor')
+      const atual = (sqlite.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').get() as {versao:number}).versao
+      expect(await executarImportacaoLaboratorio(db,entrada,ator,{...controle,versao:atual})).toEqual(vencedor.value)
+      expect(sqlite.prepare('SELECT count(*) n FROM lab_importacao_codigos').get()).toEqual({n:2})
+      expect(sqlite.prepare('SELECT count(*) n FROM eventos').get()).toEqual({n:4})
+    } finally {sqlite.close()}
+  })
+  it('relê permissões reais, nega revogações e protege inclusive o recibo', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      instalarVersionamentoLaboratorio(sqlite)
+      const snapshot = async () => JSON.stringify([...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()))
+      expect(await ensaiarAutorizacaoRealLaboratorio(db,ator,setor,id(8),id(9),snapshot)).toBe(true)
+      expect(sqlite.pragma('foreign_key_check')).toEqual([])
     } finally {sqlite.close()}
   })
 })

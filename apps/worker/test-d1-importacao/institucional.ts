@@ -2,6 +2,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { SQLiteSyncDialect } from 'drizzle-orm/sqlite-core'
 import { EventoCreate, SerieCreate } from '@piedade/shared'
 import { executarImportacaoLaboratorio, digestLaboratorio } from '../src/test/importacao-agenda-executor-lab'
+import { ensaiarAutorizacaoRealLaboratorio } from '../src/test/importacao-agenda-autorizacao-lab'
 import { instalarVersionamentoLaboratorio } from '../src/test/importacao-agenda-versionamento-lab'
 
 export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
@@ -46,7 +47,10 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
   ]
   const versao = async () => (await binding.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').first<{versao:number}>())!.versao
   const controle = {namespace:'teste/2027',lote:'institucional',digest:await digestLaboratorio(registros,ator,'teste/2027'),versao:await versao()}
-  const primeiro = await executarImportacaoLaboratorio(adapter,registros,ator,controle)
+  const disputa = await Promise.allSettled([executarImportacaoLaboratorio(adapter,registros,ator,controle),executarImportacaoLaboratorio(adapter,registros,ator,controle)])
+  const vencedor = disputa.find(r=>r.status==='fulfilled')
+  if (vencedor?.status!=='fulfilled' || disputa.filter(r=>r.status==='fulfilled').length!==1) throw new Error('Disputa versionada sem vencedor único')
+  const primeiro = vencedor.value
   const tabelas = ['series_recorrencia','eventos','convocacoes','convocacao_funcoes','auditoria_logs','convocacao_destinatarios','lab_importacao_recibos']
   const contagem = async () => Promise.all(tabelas.map(async t=>(await binding.prepare('SELECT count(*) AS n FROM '+t).first<{n:number}>())!.n))
   const antes = await contagem()
@@ -75,5 +79,10 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
   try {await executarImportacaoLaboratorio(adapter,novo,ator,{...controle,lote:'rollback',versao:v,digest:await digestLaboratorio(novo,ator,controle.namespace)})} catch {falhou=true}
   assert(falhou && await versao()===v && JSON.stringify(await snapshot())===original,'Rollback institucional')
   assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade referencial')
-  return {ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
+  await binding.prepare('DROP TRIGGER lab_falha_audit').run()
+  const snapshotEscritas = async () => JSON.stringify(await Promise.all([...tabelas,'lab_importacao_codigos','lab_importacao_guardas'].map(async t=>(await binding.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()).results)))
+  await binding.prepare("INSERT INTO perfis_acesso (codigo,nome,descricao) VALUES ('GESTOR_AGENDA','Gestor de Agenda','Fixture isolado')").run()
+  const autorizacaoReal = await ensaiarAutorizacaoRealLaboratorio(adapter,ator,setor,id(8),id(9),snapshotEscritas)
+  assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade após autorização')
+  return {autorizacaoReal,concorrenciaVersionada:true,ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
 }

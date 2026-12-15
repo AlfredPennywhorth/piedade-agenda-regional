@@ -69,4 +69,4 @@ jobs:
           done
           test "$ready" = 1
           curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' --data-binary @"$tmp/schema.json" http://127.0.0.1:8794/ensaio-institucional | tee "$tmp/institucional.json"
-          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.ok!==true||r.gatilhos!==84||r.tabelas!==28||!r.replay||!r.rollback||r.codigos!==2||!r.duplicidadeEntreLotes||!r.reciboObsoletoRejeitado||!r.integridadeReferencial||JSON.stringify(r.contagem)!=="[1,4,3,3,8,0,1]") process.exit(1)' "$tmp/institucional.json"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.ok!==true||r.gatilhos!==84||r.tabelas!==28||!r.replay||!r.rollback||r.codigos!==2||!r.duplicidadeEntreLotes||!r.reciboObsoletoRejeitado||!r.integridadeReferencial||!r.autorizacaoReal||!r.concorrenciaVersionada||JSON.stringify(r.contagem)!=="[1,4,3,3,8,0,1]") process.exit(1)' "$tmp/institucional.json"
