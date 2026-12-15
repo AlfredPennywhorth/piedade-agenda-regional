@@ -7,7 +7,14 @@ import { eventos, seriesRecorrencia, convocacoes, convocacaoFuncoes } from '../d
 import { criarAuditQuery, extrairEscopoDoEvento } from '../services/auditoria'
 import { planejarPersistenciaAgenda2027, LIMITE_OPERACOES_PLANO } from '../services/importacao-agenda-plano'
 
+import { digestIdentidadeImportacao } from '../services/importacao-agenda-identidade'
+
 type Registros = Parameters<typeof planejarPersistenciaAgenda2027>[0]
+// Snapshot JSON of validated schema output (omitted optional fields are absent).
+export async function digestLaboratorio(registros: Registros, atorId: string, namespace: string) {
+  const plano = planejarPersistenciaAgenda2027(registros, atorId)
+  return digestIdentidadeImportacao({ namespace, atorId, celulas: JSON.parse(JSON.stringify(registros)), plano: JSON.parse(JSON.stringify(plano)) })
+}
 export async function executarImportacaoLaboratorio(db: any, registros: Registros, atorId: string, controle?: { namespace: string; lote: string; digest: string; versao: number }) {
   // Replanejar internamente, sem aceitar plano editável do cliente.
   const plano = planejarPersistenciaAgenda2027(registros, atorId)
@@ -23,6 +30,7 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
     return JSON.parse(r.resultado) as typeof recibo
   }
   if (controle && (!controle.namespace.trim() || !controle.lote.trim() || !/^[a-f0-9]{64}$/.test(controle.digest) || !Number.isSafeInteger(controle.versao))) throw new Error('Controle inválido')
+  if (controle && await digestLaboratorio(registros, atorId, controle.namespace) !== controle.digest) throw new Error('DIGEST_INVALIDO')
   const anterior = await recuperar()
   if (anterior) return anterior
   try {
