@@ -1,0 +1,46 @@
+import { beforeAll, afterAll, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { setupDb } from './setup'
+import * as schema from '../db/schema'
+import { projetarDestinatariosImportacao } from '../services/importacao-agenda-elegibilidade'
+
+const sqlite = new Database(':memory:')
+sqlite.pragma('foreign_keys = ON')
+const db = drizzle(sqlite, { schema })
+beforeAll(() => {
+  setupDb(sqlite)
+  sqlite.exec(`
+    INSERT INTO regionais (id,nome) VALUES ('r','Regional'),('r2','Outra');
+    INSERT INTO administracoes (id,regional_id,nome) VALUES ('a','r','Admin'),('a2','r2','Outra');
+    INSERT INTO setores (id,administracao_id,nome) VALUES ('s','a','Setor'),('s2','a2','Outro');
+    INSERT INTO pontos_atendimento (id,setor_id,nome) VALUES ('p','s','PA'),('p2','s','PA 2');
+    INSERT INTO casas (id,setor_id,nome,ponto_atendimento_id) VALUES ('c','s','Casa','p'),('c2','s','Casa 2','p2'),('c3','s2','Outra',NULL);
+    INSERT INTO membros (id,nome,casa_id,ativo) VALUES ('m','Um','c',1),('m2','Dois','c2',1),('m3','Três','c3',1),('m4','Quatro','c',0);
+    INSERT INTO grupos_trabalho (id,nome,regional_id) VALUES ('g','GT','r');
+    INSERT INTO funcoes (id,nome,codigo) VALUES ('f','Função','F'),('d','Diácono','DCO');
+    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,setor_id) VALUES ('v1','m','f','s'),('v2','m2','f','s'),('v4','m4','f','s');
+    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,casa_id) VALUES ('d1','m','d','c'),('d2','m2','d','c2');
+    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,regional_id) VALUES ('vr','m','f','r'),('vr2','m3','f','r2');
+    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,grupo_trabalho_id) VALUES ('vg','m','f','g'),('vg2','m2','f','g');
+  `)
+})
+afterAll(() => sqlite.close())
+describe('projeção institucional de destinatários', () => {
+  it('PA limita vínculos setoriais às Casas do ponto e exclui membros inativos', async () => {
+    expect(await projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'p'},['f'])).toEqual(['m'])
+  })
+  it('DCO de Casa é elegível no Setor e respeita PA', async () => {
+    expect((await projetarDestinatariosImportacao(db,{setorId:'s'},['d'])).sort()).toEqual(['m','m2'])
+    expect(await projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'p'},['d'])).toEqual(['m'])
+  })
+  it('GT inclui função externa do escopo institucional e deduplica vínculos', async () => {
+    expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2'])
+  })
+  it('nega convocação externa por funções', async () => {
+    await expect(projetarDestinatariosImportacao(db,{abrangencia:'NACIONAL'},['f'])).rejects.toThrow(/externa/)
+  })
+  it('nega escopo ambíguo', async () => {
+    await expect(projetarDestinatariosImportacao(db,{setorId:'s',regionalId:'r'},['f'])).rejects.toThrow(/Escopo/)
+  })
+})
