@@ -6,6 +6,8 @@ import * as schema from '../db/schema'
 import { setupDb } from './setup'
 import { executarImportacaoLaboratorio, digestLaboratorio, executarRevalidadoLaboratorio } from './importacao-agenda-executor-lab'
 
+import { instalarVersionamentoLaboratorio } from './importacao-agenda-versionamento-lab'
+
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0')
 const ator = id(1), setor = id(4), local = id(5), funcao = id(6)
 const base = { titulo:'Reunião fictícia', modalidade:'PRESENCIAL' as const, setorId:setor, localId:local }
@@ -123,11 +125,7 @@ describe('Guarda atômica após revalidação do contexto', () => {
       // Instalar gatilhos apenas neste cenário, após preparar os dados fictícios.
       sqlite.prepare("INSERT INTO contas_acesso (id,membro_id,status,ativado_em) VALUES (?,?,'ATIVA',CURRENT_TIMESTAMP)").run(id(8),ator)
       sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(9),id(8),setor)
-      for (const tabela of ['acessos_conta','locais','eventos']) {
-        for (const operacao of ['INSERT','UPDATE','DELETE']) {
-          sqlite.exec('CREATE TRIGGER lab_versao_'+tabela+'_'+operacao+' AFTER '+operacao+' ON '+tabela+' BEGIN UPDATE lab_importacao_estado SET versao=versao+1 WHERE id=1; END;')
-        }
-      }
+      instalarVersionamentoLaboratorio(sqlite)
       const antes = snapshot()
       await expect(executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>{
         // Alteração real de linha após a captura da versão; o gatilho incrementa automaticamente.
