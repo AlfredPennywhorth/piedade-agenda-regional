@@ -26,8 +26,60 @@ function children(e: Element, name: string, ns = NS): Element[] {
 
 // Limites sobre saída real, inclusive partes não utilizadas. Não extrai no sistema de arquivos.
 // Alimentação em blocos pequenos limita a expansão de cada chamada síncrona.
+// XLSX aceita ZIP clássico de um único disco. O diretório central deve
+// corresponder às partes efetivamente extraídas, inclusive tamanho e CRC.
+function diretorioZip(data: Uint8Array) {
+  const v = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const u16 = (i: number) => v.getUint16(i, true)
+  const u32 = (i: number) => v.getUint32(i, true)
+  let end = -1
+  for (let i = data.length - 22; i >= Math.max(0, data.length - 65557); i--) {
+    if (u32(i) === 0x06054b50 && i + 22 + u16(i + 20) === data.length) { end = i; break }
+  }
+  if (end < 0 || u16(end + 4) || u16(end + 6) || u16(end + 8) !== u16(end + 10)) fail('Diretório ZIP inválido ou incompleto')
+  const count = u16(end + 10), start = u32(end + 16), size = u32(end + 12)
+  if (!count || count > MAX_ENTRIES || start + size !== end) fail('Diretório ZIP inválido')
+  const entries = new Map<string, { crc: number; size: number }>()
+  const offsets = new Set<number>()
+  let cursor = start
+  for (let i = 0; i < count; i++) {
+    if (cursor + 46 > end || u32(cursor) !== 0x02014b50) fail('Diretório ZIP inválido')
+    const flags = u16(cursor + 8), method = u16(cursor + 10)
+    const compressed = u32(cursor + 20), original = u32(cursor + 24)
+    const nameLength = u16(cursor + 28), extra = u16(cursor + 30), comment = u16(cursor + 32)
+    const offset = u32(cursor + 42), next = cursor + 46 + nameLength + extra + comment
+    if (next > end || !nameLength || flags & 0x2041 || u16(cursor + 34) || original > MAX_PART ||
+        offset + 30 > start || offsets.has(offset) || u32(offset) !== 0x04034b50 ||
+        u16(offset + 6) !== flags || u16(offset + 8) !== method) fail('Entrada ZIP inválida ou protegida')
+    const localNameLength = u16(offset + 26)
+    const payload = offset + 30 + localNameLength + u16(offset + 28)
+    if (payload + compressed > start || localNameLength !== nameLength) fail('Entrada ZIP incompleta')
+    const name = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(cursor + 46, cursor + 46 + nameLength))
+    const localName = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(offset + 30, offset + 30 + localNameLength))
+    if (name !== localName || entries.has(name)) fail('Entrada ZIP inválida ou duplicada')
+    offsets.add(offset)
+    entries.set(name, { crc: u32(cursor + 16), size: original })
+    cursor = next
+  }
+  if (cursor !== end) fail('Diretório ZIP inválido')
+  return entries
+}
+
+const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
+  let c = n
+  for (let i = 0; i < 8; i++) c = (c >>> 1) ^ ((c & 1) ? 0xedb88320 : 0)
+  return c >>> 0
+})
+
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff
+  for (const b of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ b) & 255]
+  return (crc ^ 0xffffffff) >>> 0
+}
+
 function parts(data: Uint8Array): Map<string, Uint8Array> {
   if (data.length < 22 || data.length > MAX_ZIP || data[0] !== 0x50 || data[1] !== 0x4b || data[2] !== 3 || data[3] !== 4) fail('Arquivo XLSX inválido ou maior que 5 MiB')
+  const directory = diretorioZip(data)
   const result = new Map<string, Uint8Array>()
   const seen = new Set<string>()
   let total = 0
@@ -35,6 +87,8 @@ function parts(data: Uint8Array): Map<string, Uint8Array> {
   const unzip = new Unzip(file => {
     const name = file.name
     if (seen.size >= MAX_ENTRIES || seen.has(name) || !/^[A-Za-z0-9_./[\]-]+$/.test(name) || name.startsWith('/') || name.split('/').some(p => p === '..' || p === '.')) fail('Entrada ZIP inválida ou duplicada')
+    const entry = directory.get(name)
+    if (!entry) fail('Entrada ausente no diretório ZIP')
     seen.add(name)
     if (/vba|externalLinks|embeddings|activeX|connections\.xml/i.test(name)) fail('Macros, objetos ou vínculos externos não permitidos')
     if (file.compression !== 0 && file.compression !== 8) fail('Compressão não suportada')
@@ -51,6 +105,7 @@ function parts(data: Uint8Array): Map<string, Uint8Array> {
         const out = new Uint8Array(size)
         let offset = 0
         for (const c of chunks) { out.set(c, offset); offset += c.length }
+        if (out.length !== entry.size || crc32(out) !== entry.crc) fail('Integridade ZIP inválida: tamanho ou CRC')
         result.set(name, out)
         complete++
       }
@@ -59,7 +114,7 @@ function parts(data: Uint8Array): Map<string, Uint8Array> {
   })
   unzip.register(UnzipInflate)
   for (let i = 0; i < data.length; i += 4096) unzip.push(data.subarray(i, i + 4096), i + 4096 >= data.length)
-  if (!seen.size || complete !== seen.size) fail('ZIP incompleto')
+  if (!seen.size || complete !== seen.size || complete !== directory.size) fail('ZIP incompleto')
   return result
 }
 
