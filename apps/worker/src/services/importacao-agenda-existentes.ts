@@ -1,5 +1,5 @@
-import { and, eq, sql } from 'drizzle-orm'
-import { eventos as e } from '../db/schema'
+import { and, eq, sql, inArray } from 'drizzle-orm'
+import { eventos as e, convocacoes as c, convocacaoDestinatarios as d, membros as m } from '../db/schema'
 import { condicaoEventosVisiveis } from '../security/eventos'
 import type { ContextoPermissoes } from '../security/permissoes'
 import type { OcorrenciaImportacao } from './importacao-agenda-conflitos'
@@ -7,7 +7,7 @@ import type { OcorrenciaImportacao } from './importacao-agenda-conflitos'
 const LIMITE_EXISTENTES = 10000
 
 // Consulta apenas compromissos institucionais ativos e visíveis ao ator.
-// A projeção de destinatários será uma etapa separada: não inferir público.
+// Público materializado de convocações publicadas, sem inferir público de eventos sem convocação.
 export async function carregarCompromissosImportacao(db: any, contexto: ContextoPermissoes): Promise<OcorrenciaImportacao[]> {
   const visibilidade = await condicaoEventosVisiveis(db, contexto)
   const rows = await db.select({
@@ -29,7 +29,23 @@ export async function carregarCompromissosImportacao(db: any, contexto: Contexto
     'destinoUf' | 'destinoPaisCodigo' | 'destinoCidadeLocal' | 'urlOnline' |
     'pontoAtendimentoId' | 'tipoReuniaoId' | 'grupoEquivalenciaId'>[]
   if (rows.length > LIMITE_EXISTENTES) throw new Error('Limite de compromissos existentes excedido')
+  const publicos = new Map<string, Set<string>>()
+  let total = 0
+  for (let i = 0; i < rows.length; i += 80) {
+    const ids = rows.slice(i, i + 80).map(r => r.id)
+    const convocadas = await db.select({ eventoId: c.eventoId }).from(c)
+      .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true))).all() as {eventoId:string}[]
+    for (const item of convocadas) publicos.set(item.eventoId, new Set())
+    const destinatarios = await db.select({ eventoId: c.eventoId, membroId: d.membroId }).from(c)
+      .innerJoin(d, eq(d.convocacaoId, c.id)).innerJoin(m, eq(m.id, d.membroId))
+      .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true), eq(m.ativo, true)))
+      .limit(100001 - total).all() as {eventoId:string;membroId:string}[]
+    total += destinatarios.length
+    if (total > 100000) throw new Error('Limite de destinatários existentes excedido')
+    for (const item of destinatarios) publicos.get(item.eventoId)?.add(item.membroId)
+  }
   return rows.map(r => ({
+    membrosIds: publicos.has(r.id) ? [...publicos.get(r.id)!] : undefined,
     chave: r.id, linha: null, titulo: r.titulo, inicioEm: r.inicioEm, fimEm: r.fimEm,
     modalidade: r.modalidade, localId: r.localId, espacoId: r.espacoId,
     escopo: r.abrangencia === 'TERRITORIAL'
