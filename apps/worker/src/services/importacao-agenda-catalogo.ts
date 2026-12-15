@@ -9,7 +9,7 @@ const chave = (tipo: string, id: string) => tipo + ':' + id
 
 // Projeção mínima: nenhuma credencial ou dado de contato. Somente leitura.
 // Funções ativas são referências; a projeção por evento valida o público.
-// Organizadores permanecem bloqueados até a validação específica por escopo.
+// Organizadores ativos, limitados à hierarquia autorizada e ao evento.
 export async function carregarCatalogoImportacao(db: any, membroId: string,
   escoposSolicitados: readonly { tipo: Escopo; valor: string }[]): Promise<ContextoResolucao> {
   const contexto = await carregarContextoPermissoes(db, membroId)
@@ -74,8 +74,36 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
   for (const f of fs) { catalogo.push({ ...f, tipo: 'FUNCAO', ativo: true }); referencias.add(chave('FUNCAO', f.id)) }
   const regionalExterna = await obterRegionalGestaoAgendaExterna(db, membroId)
   const externa = !!regionalExterna && await podeCriarAgendaExterna(db, membroId, regionalExterna)
+  const organizadores = new Map<string, Set<string>>()
+  const ms = await db.select({ id: s.membros.id, nome: s.membros.nome, casaId: s.membros.casaId,
+    setorId: s.casas.setorId, administracaoId: s.setores.administracaoId, regionalId: s.administracoes.regionalId })
+    .from(s.membros).innerJoin(s.casas, eq(s.casas.id, s.membros.casaId))
+    .innerJoin(s.setores, eq(s.setores.id, s.casas.setorId))
+    .innerJoin(s.administracoes, eq(s.administracoes.id, s.setores.administracaoId))
+    .innerJoin(s.regionais, eq(s.regionais.id, s.administracoes.regionalId))
+    .where(and(eq(s.membros.ativo, true), eq(s.casas.ativo, true), eq(s.setores.ativo, true),
+      eq(s.administracoes.ativo, true), eq(s.regionais.ativo, true))).all()
+  for (const m of ms) {
+    const escopos = new Set<string>([
+      chave('CASA', m.casaId), chave('SETOR', m.setorId),
+      chave('ADMINISTRACAO', m.administracaoId), chave('REGIONAL', m.regionalId),
+    ].filter(k => permitidos.has(k)))
+    if (externa && m.regionalId === regionalExterna) escopos.add('EXTERNA')
+    // Para GT, exige vínculo funcional ativo e escopo gerenciável.
+    organizadores.set(m.id, escopos)
+    catalogo.push({ id: m.id, nome: m.nome, tipo: 'MEMBRO', ativo: true })
+  }
+  const vinculosGt = await db.select({ membroId: s.vinculosFuncionais.membroId, gtId: s.vinculosFuncionais.grupoTrabalhoId })
+    .from(s.vinculosFuncionais).innerJoin(s.funcoes, eq(s.funcoes.id, s.vinculosFuncionais.funcaoId))
+    .where(and(eq(s.vinculosFuncionais.ativo, true), eq(s.funcoes.ativo, true))).all()
+  for (const v of vinculosGt) {
+    if (v.gtId && permitidos.has(chave('GRUPO_TRABALHO', v.gtId))) organizadores.get(v.membroId)?.add(chave('GRUPO_TRABALHO', v.gtId))
+  }
+  for (const [id, escopos] of organizadores) if (escopos.size) referencias.add(chave('MEMBRO', id))
   return {
     catalogo,
+    podeOrganizar: (id, tipo, escopoId, abrangencia) => organizadores.get(id)?.has(
+      abrangencia === 'TERRITORIAL' && tipo && escopoId ? chave(tipo, escopoId) : 'EXTERNA') ?? false,
     podeUsarReferencia: r => permitidos.has(chave(r.tipo, r.id)) || referencias.has(chave(r.tipo, r.id)),
     podeCriar: (tipo, id, abrangencia) => abrangencia === 'TERRITORIAL' ? !!tipo && !!id && permitidos.has(chave(tipo, id)) : (abrangencia === 'NACIONAL' || abrangencia === 'INTERNACIONAL') && externa,
   }
