@@ -18,3 +18,41 @@ describe('PATCH sem valores padrão implícitos', () => {
     expect(SerieUpdatePayload.safeParse({ updateMode: 'ALL', changes: { intervalo: 2 } }).success).toBe(false)
   })
 })
+
+import { CreateRegionalSchema, CreateAdministracaoSchema, CreateSetorSchema, CreateCasaSchema, UpdateRegionalSchema, UpdateAdministracaoSchema, UpdateSetorSchema, UpdateCasaSchema, UpdateGrupoTrabalhoSchema } from '../schemas/institucional'
+import { CreateFuncaoSchema, UpdateFuncaoSchema } from '../schemas/funcoes'
+import { EspacoLocalCreate, EspacoLocalUpdate } from '../schemas/espacos-locais'
+import { LocalUpdate } from '../schemas/locais'
+import { UpdateMembroSchema } from '../schemas/membros'
+import { UpdateVinculoFuncionalSchema } from '../schemas/vinculos'
+
+describe('PATCH institucional sem reativação implícita', () => {
+  it.each([
+    ['Regional', UpdateRegionalSchema], ['Administração', UpdateAdministracaoSchema],
+    ['Setor', UpdateSetorSchema], ['Casa', UpdateCasaSchema],
+    ['Função', UpdateFuncaoSchema], ['Espaço', EspacoLocalUpdate],
+    ['Local', LocalUpdate], ['GT', UpdateGrupoTrabalhoSchema], ['Membro', UpdateMembroSchema],
+  ] as const)('%s preserva campos omitidos e aceita booleanos explícitos', (_, schema) => {
+    expect(schema.parse({ nome: 'Novo nome' })).toEqual({ nome: 'Novo nome' })
+    expect(schema.parse({})).toEqual({})
+    expect(schema.parse({ ativo: false })).toEqual({ ativo: false })
+    expect(schema.parse({ ativo: true })).toEqual({ ativo: true })
+  })
+  it('vínculo preserva ativo omitido', () => {
+    expect(UpdateVinculoFuncionalSchema.parse({ funcaoId: id })).toEqual({ funcaoId: id })
+  })
+  it('criação mantém ativo padrão', () => {
+    expect(CreateRegionalSchema.parse({ nome: 'Teste' }).ativo).toBe(true)
+    expect(CreateAdministracaoSchema.parse({ nome: 'Teste', regionalId: id }).ativo).toBe(true)
+    expect(CreateSetorSchema.parse({ nome: 'Teste', administracaoId: id }).ativo).toBe(true)
+    expect(CreateCasaSchema.parse({ nome: 'Teste', setorId: id }).ativo).toBe(true)
+    expect(CreateFuncaoSchema.parse({ nome: 'Teste' }).ativo).toBe(true)
+    expect(EspacoLocalCreate.parse({ nome: 'Teste', localId: id }).ativo).toBe(true)
+  })
+  it('distingue omissão de limpeza explícita do CNPJ e celular', () => {
+    expect(UpdateSetorSchema.parse({ nome: 'Teste' })).not.toHaveProperty('cnpj')
+    expect(UpdateSetorSchema.parse({ cnpj: null })).toEqual({ cnpj: null })
+    expect(UpdateMembroSchema.parse({ nome: 'Teste' })).not.toHaveProperty('celular')
+    expect(UpdateMembroSchema.parse({ celular: null })).toEqual({ celular: null })
+  })
+})
