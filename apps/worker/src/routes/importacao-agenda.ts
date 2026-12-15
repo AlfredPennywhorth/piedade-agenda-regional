@@ -1,0 +1,37 @@
+import { Hono } from 'hono'
+import { bodyLimit } from 'hono/body-limit'
+import { authMiddleware, type Variables } from '../middleware/auth'
+import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
+import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import { prepararPreviaAgenda2027, validarEntradaPrevia } from '../services/importacao-agenda-previa'
+
+export const importacaoAgendaRouter = new Hono<{ Variables: Variables }>()
+importacaoAgendaRouter.use('*', authMiddleware)
+importacaoAgendaRouter.post('/previa', bodyLimit({
+  maxSize: 4 * 1024 * 1024,
+  onError: c => c.json({ error: 'Arquivo de entrada excede limite' }, 413),
+}), async c => {
+  let entrada: ReturnType<typeof validarEntradaPrevia>
+  try {
+    entrada = validarEntradaPrevia(await c.req.json())
+  } catch {
+    return c.json({ error: 'Entrada de importação inválida' }, 400)
+  }
+  const estrutural = validarLinhasAgenda2027(entrada.cabecalho, entrada.linhas)
+  if (estrutural.erros.length) return c.json({ erros: estrutural.erros, confirmacaoDisponivel: false }, 400)
+  const tipos = ['REGIONAL', 'ADMINISTRACAO', 'SETOR', 'CASA', 'GRUPO_TRABALHO'] as const
+  const pedidos = estrutural.registros.flatMap(r => {
+    const tipo = tipos.find(t => t === r.campos['Escopo tipo'])
+    const valor = r.campos['Escopo nome / caminho']
+    return tipo && typeof valor === 'string' ? [{ tipo, valor }] : []
+  })
+  try {
+    const contexto = await carregarCatalogoImportacao(c.get('db'), c.get('membroId'), pedidos)
+    // Ainda não montado na aplicação: falta projeção autorizada dos eventos
+    // existentes, validação de elegibilidade e testes de integração.
+    const previa = prepararPreviaAgenda2027({ cabecalho: [...CABECALHO_AGENDA_2027], linhas: entrada.linhas }, contexto, [])
+    return c.json({ ...previa, conflitosExistentesVerificados: false, publicoIncompleto: true })
+  } catch {
+    return c.json({ error: 'Não foi possível preparar a importação' }, 400)
+  }
+})
