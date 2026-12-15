@@ -33,10 +33,21 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
   if (controle && (!controle.namespace.trim() || !controle.lote.trim() || !/^[a-f0-9]{64}$/.test(controle.digest) || !Number.isSafeInteger(controle.versao))) throw new Error('Controle inválido')
   if (controle && await digestLaboratorio(registros, atorId, controle.namespace) !== controle.digest) throw new Error('DIGEST_INVALIDO')
   const anterior = await recuperar()
-  if (anterior) return anterior
+  if (anterior) {
+    if (controle) {
+      const estado = await db.get(sql`SELECT versao FROM lab_importacao_estado WHERE id=1`) as {versao:number} | undefined
+      if (estado?.versao !== controle.versao) throw new Error('ESTADO_DESATUALIZADO')
+    }
+    return anterior
+  }
   try {
   await executeAtomic(db, qdb => {
     const queries: any[] = []
+    // Conferir antes das próprias escritas, dentro da mesma transação SQLite.
+    if (controle) {
+      queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`) })
+      queries.push({ run: () => qdb.run(sql`DELETE FROM lab_importacao_guardas`) })
+    }
     if (controle) queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`) })
     for (const { chave, ...serie } of plano.series) {
       const id = idsSeries.get(chave)!
@@ -59,16 +70,15 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
       for (const funcaoId of c.funcaoIds) queries.push(qdb.insert(convocacaoFuncoes).values({ id: crypto.randomUUID(), convocacaoId: id, funcaoId }))
       queries.push(criarAuditQuery(qdb, { acao: 'CONVOCACAO_CRIADA', recursoTipo: 'CONVOCACAO', recursoId: id, atorMembroId: atorId, ...extrairEscopoDoEvento(evento) }))
     }
-    if (controle) {
-      queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`) })
-      queries.push({ run: () => qdb.run(sql`DELETE FROM lab_importacao_guardas`) })
-    }
     if (queries.length > LIMITE_OPERACOES_PLANO) throw new Error('Limite de operações excedido')
     return queries
   })
   } catch (e) {
     const recuperado = await recuperar()
-    if (recuperado) return recuperado
+    if (recuperado && controle) {
+      const estado = await db.get(sql`SELECT versao FROM lab_importacao_estado WHERE id=1`) as {versao:number} | undefined
+      if (estado?.versao === controle.versao) return recuperado
+    }
     throw e
   }
   return recibo
