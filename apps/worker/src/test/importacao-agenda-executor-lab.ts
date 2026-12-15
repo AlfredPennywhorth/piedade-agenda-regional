@@ -1,19 +1,34 @@
 // Exclusivamente para testes locais. Não exportar via aplicação nem montar rota.
-// Ainda não implementa autorização, recibo persistente ou guardas de produção.
+// Recibos e guardas experimentais em tabelas exclusivas do laboratório.
+// Não implementa autorização nem guardas de produção.
+import { sql } from 'drizzle-orm'
 import { executeAtomic } from '../db/batch'
 import { eventos, seriesRecorrencia, convocacoes, convocacaoFuncoes } from '../db/schema'
 import { criarAuditQuery, extrairEscopoDoEvento } from '../services/auditoria'
 import { planejarPersistenciaAgenda2027, LIMITE_OPERACOES_PLANO } from '../services/importacao-agenda-plano'
 
 type Registros = Parameters<typeof planejarPersistenciaAgenda2027>[0]
-export async function executarImportacaoLaboratorio(db: any, registros: Registros, atorId: string) {
+export async function executarImportacaoLaboratorio(db: any, registros: Registros, atorId: string, controle?: { namespace: string; lote: string; digest: string; versao: number }) {
   // Replanejar internamente, sem aceitar plano editável do cliente.
   const plano = planejarPersistenciaAgenda2027(registros, atorId)
   const idsSeries = new Map(plano.series.map(s => [s.chave, crypto.randomUUID()]))
   const idsEventos = new Map(plano.eventos.map(e => [e.chave, crypto.randomUUID()]))
   const idsConvocacoes = new Map(plano.convocacoes.map(c => [c.eventoChave, crypto.randomUUID()]))
+  const recibo = { series: [...idsSeries.values()], eventos: [...idsEventos.values()], convocacoes: [...idsConvocacoes.values()] }
+  async function recuperar() {
+    if (!controle) return null
+    const r = await db.get(sql`SELECT digest, resultado FROM lab_importacao_recibos WHERE namespace=${controle.namespace} AND lote=${controle.lote}`) as { digest: string; resultado: string } | undefined
+    if (!r) return null
+    if (r.digest !== controle.digest) throw new Error('CONTEUDO_DIFERENTE')
+    return JSON.parse(r.resultado) as typeof recibo
+  }
+  if (controle && (!controle.namespace.trim() || !controle.lote.trim() || !/^[a-f0-9]{64}$/.test(controle.digest) || !Number.isSafeInteger(controle.versao))) throw new Error('Controle inválido')
+  const anterior = await recuperar()
+  if (anterior) return anterior
+  try {
   await executeAtomic(db, qdb => {
     const queries: any[] = []
+    if (controle) queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`) })
     for (const { chave, ...serie } of plano.series) {
       const id = idsSeries.get(chave)!
       queries.push(qdb.insert(seriesRecorrencia).values({ ...serie, id }))
@@ -35,8 +50,17 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
       for (const funcaoId of c.funcaoIds) queries.push(qdb.insert(convocacaoFuncoes).values({ id: crypto.randomUUID(), convocacaoId: id, funcaoId }))
       queries.push(criarAuditQuery(qdb, { acao: 'CONVOCACAO_CRIADA', recursoTipo: 'CONVOCACAO', recursoId: id, atorMembroId: atorId, ...extrairEscopoDoEvento(evento) }))
     }
+    if (controle) {
+      queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`) })
+      queries.push({ run: () => qdb.run(sql`DELETE FROM lab_importacao_guardas`) })
+    }
     if (queries.length > LIMITE_OPERACOES_PLANO) throw new Error('Limite de operações excedido')
     return queries
   })
-  return { series: [...idsSeries.values()], eventos: [...idsEventos.values()], convocacoes: [...idsConvocacoes.values()] }
+  } catch (e) {
+    const recuperado = await recuperar()
+    if (recuperado) return recuperado
+    throw e
+  }
+  return recibo
 }
