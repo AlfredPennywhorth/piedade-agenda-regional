@@ -4,7 +4,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { EventoCreate, SerieCreate } from '@piedade/shared'
 import * as schema from '../db/schema'
 import { setupDb } from './setup'
-import { executarImportacaoLaboratorio } from './importacao-agenda-executor-lab'
+import { executarImportacaoLaboratorio, digestLaboratorio } from './importacao-agenda-executor-lab'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0')
 const ator = id(1), setor = id(4), local = id(5), funcao = id(6)
@@ -61,14 +61,40 @@ describe('Recibo e guarda integrados ao executor isolado', () => {
   it('recupera o recibo original e rejeita digest divergente; reverte lote com versão obsoleta', async () => {
     const {sqlite,db} = ambiente()
     try {
-      const controle = { namespace:'teste/2027', lote:'lote-a', digest:'a'.repeat(64), versao:1 }
+      const controle = { namespace:'teste/2027', lote:'lote-a', digest:await digestLaboratorio(registros(),ator,'teste/2027'), versao:1 }
       const primeiro = await executarImportacaoLaboratorio(db,registros(),ator,controle)
       const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
       const antes = snapshot()
       expect(await executarImportacaoLaboratorio(db,registros(),ator,controle)).toEqual(primeiro)
-      await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,digest:'b'.repeat(64)})).rejects.toThrow('CONTEUDO_DIFERENTE')
+      await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,digest:'b'.repeat(64)})).rejects.toThrow('DIGEST_INVALIDO')
       sqlite.exec('UPDATE lab_importacao_estado SET versao=2 WHERE id=1')
       await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,lote:'lote-b'})).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
+    } finally {sqlite.close()}
+  })
+})
+
+describe('Vinculação do conteúdo e recuperação concorrente', () => {
+  it('rejeita adulteração e troca de operador antes de recuperar recibo; converge replays concorrentes', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      const entrada = registros()
+      const controle = { namespace:'teste/2027', lote:'lote-concorrente', digest:await digestLaboratorio(entrada,ator,'teste/2027'), versao:1 }
+      const [a,b] = await Promise.all([
+        executarImportacaoLaboratorio(db,entrada,ator,controle),
+        executarImportacaoLaboratorio(db,entrada,ator,controle),
+      ])
+      expect(a).toEqual(b)
+      const snapshot = () => [...tabelas,'lab_importacao_recibos'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      const alterada = registros()
+      alterada[0].payload.titulo = 'Conteúdo alterado'
+      await expect(executarImportacaoLaboratorio(db,alterada,ator,controle)).rejects.toThrow('DIGEST_INVALIDO')
+      await expect(executarImportacaoLaboratorio(db,entrada,id(99),controle)).rejects.toThrow('DIGEST_INVALIDO')
+      await expect(executarImportacaoLaboratorio(db,entrada,ator,{...controle,namespace:'outro/2027'})).rejects.toThrow('DIGEST_INVALIDO')
+      const novoDigest = await digestLaboratorio(alterada,ator,controle.namespace)
+      await expect(executarImportacaoLaboratorio(db,alterada,ator,{...controle,digest:novoDigest})).rejects.toThrow('CONTEUDO_DIFERENTE')
+      expect(await executarImportacaoLaboratorio(db,entrada,ator,controle)).toEqual(a)
       expect(snapshot()).toEqual(antes)
     } finally {sqlite.close()}
   })
