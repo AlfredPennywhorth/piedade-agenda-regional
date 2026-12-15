@@ -131,7 +131,7 @@ function richText(e: Element): string {
   return value
 }
 
-export function lerAgenda2027Xlsx(data: Uint8Array) {
+export function extrairCelulasAgenda2027Xlsx(data: Uint8Array) {
   const p = parts(data)
   // Rejeita relações externas em qualquer parte; não resolve URLs nem abre documentos vinculados.
   for (const [name, bytes] of p) {
@@ -198,5 +198,10 @@ export function lerAgenda2027Xlsx(data: Uint8Array) {
   const header = rows.get(4) ?? []
   const last = Math.max(4, ...rows.keys())
   const lines = Array.from({ length: last - 4 }, (_, i) => rows.get(i + 5) ?? Array<Cell>(width).fill(null))
-  return validarLinhasAgenda2027(header, lines)
+  return { cabecalho: header, linhas: lines }
+}
+
+export function lerAgenda2027Xlsx(data: Uint8Array) {
+  const { cabecalho, linhas } = extrairCelulasAgenda2027Xlsx(data)
+  return validarLinhasAgenda2027(cabecalho, linhas)
 }
