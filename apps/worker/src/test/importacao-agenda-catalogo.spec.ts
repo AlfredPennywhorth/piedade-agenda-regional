@@ -107,4 +107,28 @@ describe('catálogo institucional de importação', () => {
     expect(ctx.podeOrganizar?.(id(35),'CASA','importacao-sem-delegacao-casa','TERRITORIAL')).toBe(false)
   })
 
+  it('detecta sobreposição de público importado com convocação publicada visível sem expor membros', async () => {
+    sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?)').run(id(40),id(3),'Casa conflito')
+    sqlite.prepare('INSERT INTO membros (id,nome,casa_id) VALUES (?,?,?)').run(id(41),'Membro reservado',id(40))
+    sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?)').run(id(42),'Função conflito','IMP_CONFLITO')
+    sqlite.prepare('INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,setor_id) VALUES (?,?,?,?)').run(id(43),id(41),id(42),id(3))
+    sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id,criador_membro_id) VALUES (?,?,'PRESENCIAL','2027-01-09T22:30:00.000Z','2027-01-10T00:30:00.000Z',?,?,?)").run(id(44),'Evento reservado',id(3),id(8),membroId)
+    sqlite.prepare("INSERT INTO convocacoes (id,evento_id,status) VALUES (?,?,'PUBLICADA')").run(id(45),id(44))
+    sqlite.prepare('INSERT INTO convocacao_destinatarios (id,convocacao_id,membro_id) VALUES (?,?,?)').run(id(46),id(45),id(41))
+    try {
+      const payload = entrada()
+      payload.linhas[0][13] = 'IMP_CONFLITO'
+      const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body).toMatchObject({erros:[],confirmacaoDisponivel:false,achados:expect.arrayContaining([{linha:5,outraLinha:null,tipo:'SOBREPOSICAO',inicioEm:'2027-01-09T22:00:00.000Z'}])})
+      expect(JSON.stringify(body)).not.toContain(id(41))
+      expect(JSON.stringify(body)).not.toContain('reservado')
+    } finally {
+      sqlite.prepare('DELETE FROM convocacao_destinatarios WHERE id = ?').run(id(46))
+      sqlite.prepare('DELETE FROM convocacoes WHERE id = ?').run(id(45))
+      sqlite.prepare('DELETE FROM eventos WHERE id = ?').run(id(44))
+    }
+  })
+
 })
