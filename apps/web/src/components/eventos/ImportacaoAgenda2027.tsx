@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { validarLinhasAgenda2027 } from '@piedade/shared'
 import { ApiError, fetchWithAuth } from '../../api/apiClient'
 import { extrairCelulasAgenda2027Xlsx } from '../../services/importacao-agenda-xlsx'
@@ -26,9 +26,13 @@ export function ImportacaoAgenda2027() {
   const [erros, setErros] = useState<Erro[]>([])
   const [previa, setPrevia] = useState<Previa | null>(null)
   const emExecucao = useRef(false)
+  const requisicao = useRef<AbortController | null>(null)
+  useEffect(() => () => requisicao.current?.abort(), [])
 
   async function analisar() {
     if (!arquivo || emExecucao.current) return
+    const controller = new AbortController()
+    requisicao.current = controller
     emExecucao.current = true
     setOcupado(true)
     setErro('')
@@ -40,6 +44,7 @@ export function ImportacaoAgenda2027() {
         return
       }
       const entrada = extrairCelulasAgenda2027Xlsx(new Uint8Array(await arquivo.arrayBuffer()))
+      if (controller.signal.aborted) return
       const local = validarLinhasAgenda2027(entrada.cabecalho, entrada.linhas)
       if (local.erros.length) {
         setErros(local.erros)
@@ -55,16 +60,21 @@ export function ImportacaoAgenda2027() {
         return
       }
       const resultado = await fetchWithAuth<Previa>('/importacao-agenda/previa', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, cache: 'no-store',
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body, cache: 'no-store', signal: controller.signal,
       })
+      if (controller.signal.aborted) return
       setPrevia(resultado)
       setErros(resultado.erros)
     } catch (e) {
+      if (controller.signal.aborted) return
       if (e instanceof ApiError && Array.isArray(e.body?.erros)) setErros(e.body.erros)
       else setErro('Não foi possível analisar a planilha. Verifique o formato, os limites e sua sessão.')
     } finally {
-      emExecucao.current = false
-      setOcupado(false)
+      if (requisicao.current === controller) {
+        requisicao.current = null
+        emExecucao.current = false
+        if (!controller.signal.aborted) setOcupado(false)
+      }
     }
   }
 
@@ -93,13 +103,13 @@ export function ImportacaoAgenda2027() {
       </div>
       {erros.length > 0 && <div className="space-y-2">
         <h4 className="font-semibold text-red-800">Erros ({erros.length})</h4>
-        <ul className="max-h-80 overflow-auto text-sm space-y-2" tabIndex={0} aria-label="Erros da planilha">
+        <ul className="max-h-80 overflow-auto break-words text-sm space-y-2" tabIndex={0} aria-label="Erros da planilha">
           {erros.map((item, i) => <li key={i}>Linha {item.linha} — {item.campo}: {item.mensagem}</li>)}
         </ul>
       </div>}
       {previa && <>
         <h4 className="font-semibold">Alertas de conflitos ({previa.achados.length})</h4>
-        <ul className="max-h-80 overflow-auto text-sm space-y-2" tabIndex={0} aria-label="Alertas de conflitos">
+        <ul className="max-h-80 overflow-auto break-words text-sm space-y-2" tabIndex={0} aria-label="Alertas de conflitos">
           {previa.achados.map((item, i) => <li key={i}>
             Linha {item.linha} — {rotulos[item.tipo]} — {item.outraLinha === null ? 'Compromisso existente' : 'Linha ' + item.outraLinha}
           </li>)}
