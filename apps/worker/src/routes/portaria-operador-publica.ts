@@ -1,3 +1,4 @@
+import { erroContem } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, sql } from 'drizzle-orm'
 import {
@@ -241,8 +242,8 @@ async function registrarCheckin(c: any, forma: 'QR' | 'MANUAL') {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('check_checkin_forma')) return c.json({ error: 'Convocado fora do Ponto de Atendimento desta reunião', code: 'DESTINATARIO_FORA_DO_PONTO' }, 403)
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'check_checkin_forma')) return c.json({ error: 'Convocado fora do Ponto de Atendimento desta reunião', code: 'DESTINATARIO_FORA_DO_PONTO' }, 403)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -351,7 +352,7 @@ portariaOperadorPublicaRouter.post('/convidados/:convidadoId/validar', async c =
     )
   
   } catch (err: unknown) {
-    if ((String(err).includes('CHECK constraint') || String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if ((erroContem(err, 'CHECK constraint') || erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -406,7 +407,7 @@ portariaOperadorPublicaRouter.post('/cadastro-convidados/credencial', async c =>
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -477,7 +478,7 @@ portariaOperadorPublicaRouter.post('/solicitar-fechamento', async c => {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 

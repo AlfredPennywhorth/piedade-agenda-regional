@@ -5,6 +5,15 @@ import { CreateFuncaoSchema, UpdateFuncaoSchema } from '@piedade/shared'
 import { authMiddleware } from '../middleware/auth'
 import { exigirMasterParaEscrita } from '../middleware/master-write'
 
+import { erroContem, erroPublico } from '../security/database-errors'
+
+function mensagemErroFuncao(err: unknown): string {
+  if (erroContem(err, 'UNIQUE constraint failed: funcoes.codigo')) {
+    return 'Já existe uma função com este código'
+  }
+  return erroPublico(err, 'Não foi possível salvar a função')
+}
+
 export const funcoesRouter = new Hono<any>()
 
 funcoesRouter.use('*', authMiddleware)
@@ -36,7 +45,7 @@ funcoesRouter.post('/', async (c) => {
     const result = await db.insert(funcoes).values({ id, ...parsed }).returning().get()
     return c.json(result, 201)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || mensagemErroFuncao(err) }, 400)
   }
 })
 
@@ -57,6 +66,6 @@ funcoesRouter.patch('/:id', async (c) => {
       
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || mensagemErroFuncao(err) }, 400)
   }
 })

@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, gte, sql, inArray, isNotNull } from 'drizzle-orm'
 import { auditoriaLogs, administracoes, casas, eventos, gruposTrabalho, membros, seriesRecorrencia, setores, locais, espacosLocal } from '../db/schema'
@@ -551,13 +552,25 @@ seriesRecorrenciaRouter.post('/', async (c) => {
 
     return c.json({ serie: resultSerie, generatedOccurrences: eventosToInsert.length }, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    // Preserve explicit application validation messages, never raw driver errors.
+    if (err instanceof Error && err.cause == null) {
+      if (/^Horário local inexistente ou ambíguo em America\/Sao_Paulo: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(err.message)) {
+        return c.json({ error: 'Horário local inexistente ou ambíguo em America/Sao_Paulo. Ajuste a data ou o horário da reunião.' }, 400)
+      }
+      if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
+        return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
+      }
+      if (err.message === 'O horário de término deve ser posterior ao início da reunião.') {
+        return c.json({ error: 'O horário de término deve ser posterior ao início da reunião.' }, 400)
+      }
+    }
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -1269,7 +1282,7 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
     }
 
   } catch (err: any) {
-    if (err.message && err.message.includes('EVENTO_COM_CONVOCACAO_ATIVA')) {
+    if (erroContem(err, 'EVENTO_COM_CONVOCACAO_ATIVA')) {
       return c.json(
         {
           error:
@@ -1279,12 +1292,24 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
         409
       )
     }
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco (ex: escopo único)' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    // Preserve explicit application validation messages, never raw driver errors.
+    if (err instanceof Error && err.cause == null) {
+      if (/^Horário local inexistente ou ambíguo em America\/Sao_Paulo: \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(err.message)) {
+        return c.json({ error: 'Horário local inexistente ou ambíguo em America/Sao_Paulo. Ajuste a data ou o horário da reunião.' }, 400)
+      }
+      if (err.message === 'A série excede o limite máximo de 400 ocorrências') {
+        return c.json({ error: 'A série excede o limite máximo de 400 ocorrências' }, 400)
+      }
+      if (err.message === 'O horário de término deve ser posterior ao início da reunião.') {
+        return c.json({ error: 'O horário de término deve ser posterior ao início da reunião.' }, 400)
+      }
+    }
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
