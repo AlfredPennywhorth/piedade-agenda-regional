@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { EventoCreate, SerieCreate } from '@piedade/shared'
+import * as schema from '../db/schema'
+import { setupDb } from './setup'
+import { executarImportacaoLaboratorio } from './importacao-agenda-executor-lab'
+
+const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0')
+const ator = id(1), setor = id(4), local = id(5), funcao = id(6)
+const base = { titulo:'Reunião fictícia', modalidade:'PRESENCIAL' as const, setorId:setor, localId:local }
+function registros() {
+  return [
+    { linha:5, codigo:'A', tipo:'EVENTO', grupoAlternativo:null, convocacao:null, payload:EventoCreate.parse({...base,inicioEm:'2027-01-09T22:00:00.000Z',fimEm:'2027-01-10T00:00:00.000Z'}) },
+    { linha:6, codigo:'B', tipo:'SERIE', grupoAlternativo:null, convocacao:{status:'RASCUNHO' as const,funcaoIds:[funcao],observacoes:null}, payload:SerieCreate.parse({...base,frequencia:'SEMANAL',dataInicio:'2027-01-09',dataFim:'2027-01-23',diaSemana:6,horarioInicio:'19:00',horarioFim:'21:00'}) },
+  ]
+}
+function ambiente() {
+  const sqlite = new Database(':memory:')
+  sqlite.pragma('foreign_keys = ON')
+  setupDb(sqlite)
+  sqlite.prepare('INSERT INTO regionais (id,nome) VALUES (?,?)').run(id(2),'Regional teste')
+  sqlite.prepare('INSERT INTO administracoes (id,regional_id,nome) VALUES (?,?,?)').run(id(3),id(2),'Admin teste')
+  sqlite.prepare('INSERT INTO setores (id,administracao_id,nome) VALUES (?,?,?)').run(setor,id(3),'Setor teste')
+  sqlite.prepare('INSERT INTO membros (id,nome,ativo) VALUES (?,?,1)').run(ator,'Ator fictício')
+  sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,endereco,numero,cidade,uf) VALUES (?,?,'SETOR',?,'Rua Teste','1','São Paulo','SP')").run(local,'Local teste',setor)
+  sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?)').run(funcao,'Função teste','IMP_TESTE')
+  return {sqlite,db:drizzle(sqlite,{schema})}
+}
+const tabelas = ['series_recorrencia','eventos','convocacoes','convocacao_funcoes','auditoria_logs','convocacao_destinatarios']
+describe('Executor de importação — schema real em SQLite isolado', () => {
+  it('grava série, ocorrências, funções e auditoria em um lote, sem publicar', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      const antes = tabelas.map(t => Number((sqlite.prepare('SELECT count(*) n FROM '+t).get() as {n:number}).n))
+      const r = await executarImportacaoLaboratorio(db,registros(),ator)
+      expect(r.series).toHaveLength(1)
+      expect(r.eventos).toHaveLength(4)
+      expect(r.convocacoes).toHaveLength(3)
+      const depois = tabelas.map(t => Number((sqlite.prepare('SELECT count(*) n FROM '+t).get() as {n:number}).n))
+      expect(depois.map((n,i)=>n-antes[i])).toEqual([1,4,3,3,8,0])
+      expect(sqlite.prepare("SELECT count(*) n FROM convocacoes WHERE status='RASCUNHO' AND publicada_em IS NULL").get()).toEqual({n:3})
+      expect(sqlite.prepare('SELECT count(*) n FROM eventos WHERE serie_recorrencia_id=? AND recorrencia_origem_inicio_em=inicio_em').get(r.series[0])).toEqual({n:3})
+    } finally {sqlite.close()}
+  })
+  it('reverte todos os registros se a auditoria final falhar',async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      const snapshot = () => tabelas.map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      sqlite.exec("CREATE TRIGGER lab_falha_audit BEFORE INSERT ON auditoria_logs WHEN NEW.acao='CONVOCACAO_CRIADA' BEGIN SELECT RAISE(ABORT,'falha fictícia'); END;")
+      await expect(executarImportacaoLaboratorio(db,registros(),ator)).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
+    } finally {sqlite.close()}
+  })
+})
