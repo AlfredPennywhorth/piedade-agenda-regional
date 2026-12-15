@@ -19,7 +19,7 @@ type ContextoAtual = {
 // Ensaio sem escrita: não recebe autorização ou catálogo do corpo HTTP.
 // O chamador deverá obter contexto atual no servidor e proteger a mesma
 // versão do estado no batch atômico. Ainda não existe esse gate de produção.
-export async function revalidarPlanoImportacao(entrada: unknown, contexto: ContextoAtual, digestEsperado: string) {
+export async function revalidarPlanoInterno(entrada: unknown, contexto: ContextoAtual, digestEsperado: string) {
   const negar = (motivo: string) => ({ aptoParaEnsaio: false as const, motivo, confirmacaoDisponivel: false as const })
   try {
     if (!/^[a-f0-9]{64}$/.test(digestEsperado)) return negar('DIGEST_INVALIDO')
@@ -52,8 +52,15 @@ export async function revalidarPlanoImportacao(entrada: unknown, contexto: Conte
       plano: JSON.parse(JSON.stringify({ plano, publicos: [...publicos] })),
     })
     if (digest !== digestEsperado) return negar('PREVIA_DESATUALIZADA')
-    return { aptoParaEnsaio: true as const, confirmacaoDisponivel: false as const }
+    return { aptoParaEnsaio: true as const, confirmacaoDisponivel: false as const, resolvidos }
   } catch {
     return negar('REVALIDACAO_INDISPONIVEL')
   }
+}
+
+// A resposta pública de ensaio não expõe os registros internos.
+export async function revalidarPlanoImportacao(entrada: unknown, contexto: ContextoAtual, digestEsperado: string) {
+  const resultado = await revalidarPlanoInterno(entrada, contexto, digestEsperado)
+  if (!resultado.aptoParaEnsaio) return resultado
+  return { aptoParaEnsaio: true as const, confirmacaoDisponivel: false as const }
 }
