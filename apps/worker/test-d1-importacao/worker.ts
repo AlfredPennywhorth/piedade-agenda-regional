@@ -1,4 +1,5 @@
 // Worker exclusivo de laboratório local; não importar no aplicativo.
+import { TABELAS_VERSIONAMENTO_LAB, OPERACOES_VERSIONAMENTO_LAB, instalarVersionamentoLaboratorio } from '../src/test/importacao-agenda-versionamento-lab'
 interface Env { DB: D1Database }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -54,7 +55,50 @@ export default {
       }
       assert((await db.prepare('SELECT count(*) AS n FROM guardas').first<{n:number}>())?.n === 0, 'Resíduo de guarda')
       assert(await confirmar('linha2','digest-c','evento-d',2) === 'evento-d', 'Revalidação falhou')
-      return Response.json({ ok: true, casos: ['replay concorrente','conflito de conteúdo','rollback por guarda','revalidação'] })
+      // Reutiliza exatamente o gerador SQL do laboratório SQLite.
+      await db.batch([
+        db.prepare('CREATE TABLE lab_importacao_estado (id INTEGER PRIMARY KEY, versao INTEGER NOT NULL)'),
+        db.prepare('INSERT INTO lab_importacao_estado VALUES (1,1)'),
+        ...TABELAS_VERSIONAMENTO_LAB.map(t => db.prepare('CREATE TABLE '+t+' (id INTEGER PRIMARY KEY, valor TEXT)')),
+      ])
+      let ddl = ''
+      instalarVersionamentoLaboratorio({exec: s => { ddl = s }})
+      const comandos = ddl.split('\n')
+      assert(comandos.length === TABELAS_VERSIONAMENTO_LAB.length * OPERACOES_VERSIONAMENTO_LAB.length, 'Cobertura de gatilhos')
+      // Cada comando contém o corpo completo de um trigger, sem dividir por ponto e vírgula.
+      for (const comando of comandos) await db.prepare(comando).run()
+      const versaoAtual = async () => (await db.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').first<{versao:number}>())?.versao
+      let esperado = 1
+      for (const t of TABELAS_VERSIONAMENTO_LAB) {
+        await db.prepare('INSERT INTO '+t+" VALUES (1,'a')").run()
+        assert(await versaoAtual() === ++esperado, 'INSERT '+t)
+        await db.prepare('UPDATE '+t+" SET valor='b' WHERE id=1").run()
+        assert(await versaoAtual() === ++esperado, 'UPDATE '+t)
+        await db.prepare('DELETE FROM '+t+' WHERE id=1').run()
+        assert(await versaoAtual() === ++esperado, 'DELETE '+t)
+        let rollback = false
+        try {
+          await db.batch([
+            db.prepare('INSERT INTO '+t+" VALUES (1,'a')"),
+            db.prepare('UPDATE '+t+" SET valor='b' WHERE id=1"),
+            db.prepare('DELETE FROM '+t+' WHERE id=1'),
+            db.prepare('INSERT INTO guardas VALUES (0)'),
+          ])
+        } catch { rollback = true }
+        assert(rollback && await versaoAtual() === esperado, 'Rollback '+t)
+        assert((await db.prepare('SELECT count(*) AS n FROM '+t).first<{n:number}>())?.n === 0, 'Resíduo '+t)
+      }
+      // Dois lotes distintos disputam a mesma versão; apenas um pode gravar.
+      const disputar = (id:number) => db.batch([
+        db.prepare('INSERT INTO guardas VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=?) THEN 1 ELSE 0 END)').bind(esperado),
+        db.prepare('INSERT INTO eventos VALUES (?,?)').bind(id,'concorrente'),
+        db.prepare('DELETE FROM guardas'),
+      ])
+      const disputa = await Promise.allSettled([disputar(10),disputar(11)])
+      assert(disputa.filter(r=>r.status==='fulfilled').length === 1, 'Concorrência por versão')
+      assert(await versaoAtual() === esperado+1, 'Incremento concorrente')
+      assert((await db.prepare('SELECT count(*) AS n FROM eventos').first<{n:number}>())?.n === 1, 'Duplicação concorrente')
+      return Response.json({ ok: true, versionamento: { tabelas: TABELAS_VERSIONAMENTO_LAB.length, gatilhos: comandos.length, rollback: true, concorrencia: true }, casos: ['replay concorrente','conflito de conteúdo','rollback por guarda','revalidação'] })
     } catch (e) {
       return Response.json({ok:false, erro: e instanceof Error ? e.message : 'Falha no ensaio'}, {status:500})
     }
