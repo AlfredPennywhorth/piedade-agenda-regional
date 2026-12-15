@@ -1,3 +1,4 @@
+import { erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, isNull, or } from 'drizzle-orm'
 import { locais, regionais, administracoes, setores, casas, gruposTrabalho, membros } from '../db/schema'
@@ -132,7 +133,7 @@ locaisRouter.post('/particulares', async c => {
     })
     return c.json(await db.select().from(locais).where(eq(locais.id, id)).get(), 201)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -173,7 +174,7 @@ locaisRouter.post('/', async (c) => {
     const result = await db.select().from(locais).where(eq(locais.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -226,6 +227,6 @@ locaisRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(locais).where(eq(locais.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

@@ -1,3 +1,4 @@
+import { erroContem, erroPublico, causaErro } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, sql } from 'drizzle-orm'
 import { eventos, convocacoes, convocacaoDestinatarios, membros, casas, rsvp, checkins, contasAcesso, portariasEvento, portariaOperadoresEvento, convidadosEvento, credenciaisCadastroPortariaEvento, credenciaisOperadorPortariaEvento, presencasConvidadoEvento, portariaFechamentos, portariaFechamentoItens, portariaSolicitacoesFechamento, portariaReaberturas, portariaFechamentoLocks } from '../db/schema'
@@ -96,7 +97,7 @@ portariaRouter.post('/eventos/:eventoId/credenciais-operador', async c => {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -296,7 +297,7 @@ portariaRouter.post('/eventos/:eventoId/operadores', async c => {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -490,7 +491,7 @@ portariaRouter.post('/eventos/:eventoId/solicitar-fechamento', async c => {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -561,8 +562,8 @@ portariaRouter.post('/eventos/:eventoId/fechar', async c => {
       }),
     ])
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
-    if (/UNIQUE constraint failed: portaria_fechamento_locks\.evento_id/i.test(String(err))) return c.json({ error: 'A Portaria já está sendo encerrada', code: 'PORTARIA_FECHANDO' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (/UNIQUE constraint failed: portaria_fechamento_locks\.evento_id/i.test(causaErro(err))) return c.json({ error: 'A Portaria já está sendo encerrada', code: 'PORTARIA_FECHANDO' }, 409)
     throw err
   }
 
@@ -701,7 +702,7 @@ portariaRouter.post('/eventos/:eventoId/fechar', async c => {
     await db.delete(portariaFechamentoLocks)
       .where(eq(portariaFechamentoLocks.eventoId, eventoId))
       .execute()
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -812,7 +813,7 @@ portariaRouter.post('/eventos/:eventoId/reabrir', async c => {
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -952,7 +953,7 @@ portariaRouter.post('/eventos/:eventoId/cadastro-convidados/credencial', async c
       }
     )
   } catch (err: unknown) {
-    if (String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if (erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -1050,7 +1051,7 @@ portariaRouter.post('/eventos/:eventoId/convidados', async c => {
     )
   
   } catch (err: unknown) {
-    if ((String(err).includes('CHECK constraint') || String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if ((erroContem(err, 'CHECK constraint') || erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -1173,7 +1174,7 @@ portariaRouter.post('/eventos/:eventoId/convidados/:convidadoId/validar', async 
     )
   
   } catch (err: unknown) {
-    if ((String(err).includes('CHECK constraint') || String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
+    if ((erroContem(err, 'CHECK constraint') || erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL'))) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     throw err
   }
 
@@ -1263,7 +1264,7 @@ portariaRouter.get('/eventos', async (c) => {
     if (err && typeof err === 'object' && 'issues' in err) {
       return c.json({ error: 'Payload inválido', details: (err as { issues: unknown }).issues }, 400)
     }
-    const message = err instanceof Error ? err.message : 'Erro ao carregar eventos da portaria'
+    const message = erroPublico(err, 'Erro ao carregar eventos da portaria')
     return c.json({ error: message }, 400)
   }
 })

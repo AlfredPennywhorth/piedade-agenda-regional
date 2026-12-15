@@ -527,7 +527,8 @@ describe('S08 e S09 - RSVP (Periodos e Alimentacao)', () => {
 
     expect(res.status).toBe(400)
     const json = await res.json() as any
-    expect(json.error).toBe('Falha artificial de banco de dados (Rollback Injection)')
+    expect(json.error).toBe('Erro interno')
+    expect(JSON.stringify(json)).not.toContain('Rollback Injection')
 
     const estadoDepois = await db.select().from(schema.rsvp).where(eq(schema.rsvp.convocacaoDestinatarioId, destId)).get()
     

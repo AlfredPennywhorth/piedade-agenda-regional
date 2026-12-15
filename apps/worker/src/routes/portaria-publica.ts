@@ -1,3 +1,4 @@
+import { erroContem } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, sql } from 'drizzle-orm'
 import * as schema from '../db/schema'
@@ -152,7 +153,7 @@ portariaPublicaRouter.post('/cadastro/:token', async c => {
     }
     )
   } catch (err: unknown) {
-    if ((String(err).includes('CHECK constraint') || String(err).includes('PORTARIA_EVENTO_INCOMPATIVEL'))) {
+    if ((erroContem(err, 'CHECK constraint') || erroContem(err, 'PORTARIA_EVENTO_INCOMPATIVEL'))) {
       return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     }
     throw err
