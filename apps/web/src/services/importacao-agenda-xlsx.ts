@@ -48,7 +48,8 @@ function diretorioZip(data: Uint8Array) {
     const compressed = u32(cursor + 20), original = u32(cursor + 24)
     const nameLength = u16(cursor + 28), extra = u16(cursor + 30), comment = u16(cursor + 32)
     const offset = u32(cursor + 42), next = cursor + 46 + nameLength + extra + comment
-    if (next > end || !nameLength || flags & 0x2041 || u16(cursor + 34) || original > MAX_PART ||
+    if (original > MAX_PART) fail('Parte XLSX excede limite')
+    if (next > end || !nameLength || flags & 0x2041 || u16(cursor + 34) ||
         offset + 30 > start || offsets.has(offset) || u32(offset) !== 0x04034b50 ||
         u16(offset + 6) !== flags || u16(offset + 8) !== method) fail('Entrada ZIP inválida ou protegida')
     const localNameLength = u16(offset + 26)
@@ -96,7 +97,7 @@ function parts(data: Uint8Array): Map<string, Uint8Array> {
     const chunks: Uint8Array[] = []
     let size = 0
     file.ondata = (error, chunk, final) => {
-      if (error) fail('ZIP inválido')
+      if (error) fail('Integridade ZIP inválida: falha de descompactação ou verificação')
       size += chunk.length
       total += chunk.length
       if (size > MAX_PART || total > MAX_TOTAL) fail('Limite de descompactação excedido')
