@@ -28,7 +28,7 @@ function ambiente() {
   sqlite.prepare('INSERT INTO membros (id,nome,casa_id,ativo) VALUES (?,?,?,1)').run(ator,'Ator fictício',id(7))
   sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,endereco,numero,cidade,uf) VALUES (?,?,'SETOR',?,'Rua Teste','1','São Paulo','SP')").run(local,'Local teste',setor)
   sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?)').run(funcao,'Função teste','IMP_TESTE')
-  sqlite.exec('CREATE TABLE lab_importacao_recibos (namespace TEXT NOT NULL,lote TEXT NOT NULL,digest TEXT NOT NULL,resultado TEXT NOT NULL,PRIMARY KEY(namespace,lote)); CREATE TABLE lab_importacao_estado (id INTEGER PRIMARY KEY,versao INTEGER NOT NULL); INSERT INTO lab_importacao_estado VALUES (1,1); CREATE TABLE lab_importacao_guardas (ok INTEGER NOT NULL CHECK(ok=1));')
+  sqlite.exec('CREATE TABLE lab_importacao_recibos (namespace TEXT NOT NULL,lote TEXT NOT NULL,digest TEXT NOT NULL,resultado TEXT NOT NULL,PRIMARY KEY(namespace,lote)); CREATE TABLE lab_importacao_codigos (namespace TEXT NOT NULL,codigo TEXT NOT NULL,lote TEXT NOT NULL,PRIMARY KEY(namespace,codigo),FOREIGN KEY(namespace,lote) REFERENCES lab_importacao_recibos(namespace,lote)); CREATE TABLE lab_importacao_estado (id INTEGER PRIMARY KEY,versao INTEGER NOT NULL); INSERT INTO lab_importacao_estado VALUES (1,1); CREATE TABLE lab_importacao_guardas (ok INTEGER NOT NULL CHECK(ok=1));')
   return {sqlite,db:drizzle(sqlite,{schema})}
 }
 const tabelas = ['series_recorrencia','eventos','convocacoes','convocacao_funcoes','auditoria_logs','convocacao_destinatarios']
@@ -65,7 +65,7 @@ describe('Recibo e guarda integrados ao executor isolado', () => {
     try {
       const controle = { namespace:'teste/2027', lote:'lote-a', digest:await digestLaboratorio(registros(),ator,'teste/2027'), versao:1 }
       const primeiro = await executarImportacaoLaboratorio(db,registros(),ator,controle)
-      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
       const antes = snapshot()
       expect(await executarImportacaoLaboratorio(db,registros(),ator,controle)).toEqual(primeiro)
       await expect(executarImportacaoLaboratorio(db,registros(),ator,{...controle,digest:'b'.repeat(64)})).rejects.toThrow('DIGEST_INVALIDO')
@@ -121,7 +121,7 @@ describe('Guarda atômica após revalidação do contexto', () => {
       const namespace = 'teste/2027'
       const digest = await digestIdentidadeImportacao({atorId:ator,namespace,celulas:entrada,plano:JSON.parse(JSON.stringify({plano,publicos:[[5,[ator]]]}))})
       const contexto = {atorId:ator,namespace,resolucao,existentes:[],projetarPublico:async()=>[ator],coberturaIntegral:true}
-      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
       // Instalar gatilhos apenas neste cenário, após preparar os dados fictícios.
       sqlite.prepare("INSERT INTO contas_acesso (id,membro_id,status,ativado_em) VALUES (?,?,'ATIVA',CURRENT_TIMESTAMP)").run(id(8),ator)
       sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(9),id(8),setor)
@@ -147,6 +147,45 @@ describe('Guarda atômica após revalidação do contexto', () => {
       const resultado = await executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>contexto)
       expect(resultado.eventos).toHaveLength(1)
       expect(await executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>contexto)).toEqual(resultado)
+    } finally {sqlite.close()}
+  })
+})
+
+describe('Identidade de linha entre lotes', () => {
+  it('rejeita sobreposição parcial e preserva todos os registros e a versão', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      instalarVersionamentoLaboratorio(sqlite)
+      const entrada = registros()
+      const namespace = 'teste/2027'
+      const versao = () => (sqlite.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').get() as {versao:number}).versao
+      const controle = {namespace,lote:'original',digest:await digestLaboratorio(entrada,ator,namespace),versao:versao()}
+      await executarImportacaoLaboratorio(db,entrada,ator,controle)
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas','lab_importacao_estado'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      const parcial = registros()
+      parcial[0].codigo = 'NOVO'
+      await expect(executarImportacaoLaboratorio(db,parcial,ator,{...controle,lote:'outro',versao:versao(),digest:await digestLaboratorio(parcial,ator,namespace)})).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
+      expect(sqlite.pragma('foreign_key_check')).toEqual([])
+    } finally {sqlite.close()}
+  })
+  it('não recupera recibo com versão revogada e reverte reservas em falha tardia', async () => {
+    const {sqlite,db} = ambiente()
+    try {
+      instalarVersionamentoLaboratorio(sqlite)
+      const namespace = 'teste/2027'
+      const entrada = registros()
+      const versao = () => (sqlite.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').get() as {versao:number}).versao
+      const controle = {namespace,lote:'a',digest:await digestLaboratorio(entrada,ator,namespace),versao:versao()}
+      await executarImportacaoLaboratorio(db,entrada,ator,controle)
+      await expect(executarImportacaoLaboratorio(db,entrada,ator,controle)).rejects.toThrow('ESTADO_DESATUALIZADO')
+      const novo = registros().map(r=>({...r,codigo:'NOVO-'+r.codigo}))
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas','lab_importacao_estado'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      sqlite.exec("CREATE TRIGGER lab_falha_audit BEFORE INSERT ON auditoria_logs WHEN NEW.acao='CONVOCACAO_CRIADA' BEGIN SELECT RAISE(ABORT,'falha fictícia'); END;")
+      await expect(executarImportacaoLaboratorio(db,novo,ator,{...controle,lote:'b',versao:versao(),digest:await digestLaboratorio(novo,ator,namespace)})).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
     } finally {sqlite.close()}
   })
 })

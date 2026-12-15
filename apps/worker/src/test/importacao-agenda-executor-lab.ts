@@ -49,7 +49,10 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
       queries.push(comando(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`))
       queries.push(comando(sql`DELETE FROM lab_importacao_guardas`))
     }
-    if (controle) queries.push(comando(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`))
+    if (controle) {
+      queries.push(comando(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`))
+      for (const codigo of plano.codigos) queries.push(comando(sql`INSERT INTO lab_importacao_codigos(namespace,codigo,lote) VALUES (${controle.namespace},${codigo},${controle.lote})`))
+    }
     for (const { chave, ...serie } of plano.series) {
       const id = idsSeries.get(chave)!
       queries.push(qdb.insert(seriesRecorrencia).values({ ...serie, id }))
@@ -78,6 +81,7 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
     const recuperado = await recuperar()
     if (recuperado && controle) {
       const estado = await db.get(sql`SELECT versao FROM lab_importacao_estado WHERE id=1`) as {versao:number} | undefined
+      // A alteração da versão, inclusive pelo vencedor, exige nova revalidação.
       if (estado?.versao === controle.versao) return recuperado
     }
     throw e

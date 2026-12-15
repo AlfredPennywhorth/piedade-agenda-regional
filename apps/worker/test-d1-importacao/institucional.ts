@@ -21,6 +21,7 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
     binding.prepare('CREATE TABLE lab_importacao_estado (id INTEGER PRIMARY KEY,versao INTEGER NOT NULL)'),
     binding.prepare('INSERT INTO lab_importacao_estado VALUES (1,1)'),
     binding.prepare('CREATE TABLE lab_importacao_recibos (namespace TEXT NOT NULL,lote TEXT NOT NULL,digest TEXT NOT NULL,resultado TEXT NOT NULL,PRIMARY KEY(namespace,lote))'),
+    binding.prepare('CREATE TABLE lab_importacao_codigos (namespace TEXT NOT NULL,codigo TEXT NOT NULL,lote TEXT NOT NULL,PRIMARY KEY(namespace,codigo),FOREIGN KEY(namespace,lote) REFERENCES lab_importacao_recibos(namespace,lote))'),
     binding.prepare('CREATE TABLE lab_importacao_guardas (ok INTEGER NOT NULL CHECK(ok=1))'),
   ])
   let gatilhos = ''
@@ -53,9 +54,26 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
   const replay = await executarImportacaoLaboratorio(adapter,registros,ator,{...controle,versao:await versao()})
   assert(JSON.stringify(replay)===JSON.stringify(primeiro),'Replay institucional')
   const v = await versao()
+  const snapshot = async () => Promise.all([...tabelas,'lab_importacao_codigos','lab_importacao_estado','lab_importacao_guardas'].map(async t=>(await binding.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()).results))
+  const original = JSON.stringify(await snapshot())
+  const parcial = registros.map((r,i)=>i===0?{...r,codigo:'NOVO'}:r)
+  let duplicado = false
+  try {await executarImportacaoLaboratorio(adapter,parcial,ator,{...controle,lote:'outro',versao:v,digest:await digestLaboratorio(parcial,ator,controle.namespace)})} catch {duplicado=true}
+  assert(duplicado && JSON.stringify(await snapshot())===original,'Duplicidade parcial entre lotes')
+  let obsoleto = false
+  try {await executarImportacaoLaboratorio(adapter,registros,ator,controle)} catch(e) {obsoleto=String(e).includes('ESTADO_DESATUALIZADO')}
+  assert(obsoleto,'Recibo exige revalidacao atual')
+  const nCodigos = await binding.prepare('SELECT count(*) n FROM lab_importacao_codigos').first<{n:number}>()
+  assert(nCodigos?.n===2,'Codigos reservados')
+  const nGatilhos = await binding.prepare("SELECT count(*) n FROM sqlite_master WHERE type='trigger' AND name LIKE 'lab_versao_%'").first<{n:number}>()
+  assert(nGatilhos?.n===84,'Gatilhos efetivamente instalados')
+  const rascunhos = await binding.prepare("SELECT count(*) n FROM convocacoes WHERE status='RASCUNHO' AND publicada_em IS NULL").first<{n:number}>()
+  assert(rascunhos?.n===3,'Convocacoes em rascunho')
+  const novo = registros.map(r=>({...r,codigo:'ROLLBACK-'+r.codigo}))
   await binding.prepare("CREATE TRIGGER lab_falha_audit BEFORE INSERT ON auditoria_logs WHEN NEW.acao='CONVOCACAO_CRIADA' BEGIN SELECT RAISE(ABORT,'falha fictícia'); END").run()
   let falhou=false
-  try {await executarImportacaoLaboratorio(adapter,registros,ator,{...controle,lote:'rollback',versao:v})} catch {falhou=true}
-  assert(falhou && await versao()===v && JSON.stringify(await contagem())===JSON.stringify(antes),'Rollback institucional')
-  return {ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true}
+  try {await executarImportacaoLaboratorio(adapter,novo,ator,{...controle,lote:'rollback',versao:v,digest:await digestLaboratorio(novo,ator,controle.namespace)})} catch {falhou=true}
+  assert(falhou && await versao()===v && JSON.stringify(await snapshot())===original,'Rollback institucional')
+  assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade referencial')
+  return {ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
 }
