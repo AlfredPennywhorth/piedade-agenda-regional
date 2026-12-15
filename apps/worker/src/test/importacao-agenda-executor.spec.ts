@@ -120,12 +120,31 @@ describe('Guarda atômica após revalidação do contexto', () => {
       const digest = await digestIdentidadeImportacao({atorId:ator,namespace,celulas:entrada,plano:JSON.parse(JSON.stringify({plano,publicos:[[5,[ator]]]}))})
       const contexto = {atorId:ator,namespace,resolucao,existentes:[],projetarPublico:async()=>[ator],coberturaIntegral:true}
       const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      // Instalar gatilhos apenas neste cenário, após preparar os dados fictícios.
+      sqlite.prepare("INSERT INTO contas_acesso (id,membro_id,status,ativado_em) VALUES (?,?,'ATIVA',CURRENT_TIMESTAMP)").run(id(8),ator)
+      sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(9),id(8),setor)
+      for (const tabela of ['acessos_conta','locais','eventos']) {
+        for (const operacao of ['INSERT','UPDATE','DELETE']) {
+          sqlite.exec('CREATE TRIGGER lab_versao_'+tabela+'_'+operacao+' AFTER '+operacao+' ON '+tabela+' BEGIN UPDATE lab_importacao_estado SET versao=versao+1 WHERE id=1; END;')
+        }
+      }
       const antes = snapshot()
       await expect(executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>{
-        // Simula notificação de alteração relevante registrada pelo mecanismo de versão.
-        if (['permissão','cadastro','conflito'].includes(mudanca)) sqlite.exec('UPDATE lab_importacao_estado SET versao=versao+1 WHERE id=1')
+        // Alteração real de linha após a captura da versão; o gatilho incrementa automaticamente.
+        if (mudanca === 'permissão') sqlite.prepare('DELETE FROM acessos_conta WHERE id=?').run(id(9))
+        if (mudanca === 'cadastro') sqlite.prepare('UPDATE locais SET ativo=0 WHERE id=?').run(local)
+        if (mudanca === 'conflito') sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id) VALUES (?,?,'PRESENCIAL',?,?,?,?)").run(id(10),'Conflito fictício','2027-01-09T22:00:00.000Z','2027-01-10T00:00:00.000Z',setor,local)
         return contexto
       })).rejects.toThrow()
+      expect(sqlite.prepare('SELECT versao FROM lab_importacao_estado WHERE id=1').get()).toEqual({versao:2})
+      // A alteração concorrente permanece; somente o lote da importação é revertido.
+      const depois = snapshot()
+      if (mudanca === 'conflito') expect(depois[1]).toHaveLength(antes[1].length+1)
+      else expect(depois[1]).toEqual(antes[1])
+      expect(depois.filter((_,i)=>i!==1)).toEqual(antes.filter((_,i)=>i!==1))
+      if (mudanca === 'permissão') sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(9),id(8),setor)
+      if (mudanca === 'cadastro') sqlite.prepare('UPDATE locais SET ativo=1 WHERE id=?').run(local)
+      if (mudanca === 'conflito') sqlite.prepare('DELETE FROM eventos WHERE id=?').run(id(10))
       expect(snapshot()).toEqual(antes)
       const resultado = await executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>contexto)
       expect(resultado.eventos).toHaveLength(1)
