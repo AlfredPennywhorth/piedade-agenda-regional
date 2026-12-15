@@ -67,4 +67,22 @@ describe('catálogo institucional de importação', () => {
     expect(body.linhasValidas).toEqual([])
     expect(JSON.stringify(body)).not.toContain(id(6))
   })
+  it('consulta conflitos visíveis sem revelar título ou ID e exclui eventos inativos, privados e de outro território', async () => {
+    const inserir = sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id,ativo,pessoal,criador_membro_id) VALUES (?,?,'PRESENCIAL','2027-01-09T22:00:00.000Z','2027-01-10T00:00:00.000Z',?,?,?,?,?)")
+    try {
+      inserir.run(id(20),'Visível reservado',id(3),id(8),1,0,membroId)
+      inserir.run(id(21),'Outro território reservado',id(6),id(8),1,0,null)
+      inserir.run(id(22),'Inativo reservado',id(3),id(8),0,0,membroId)
+      inserir.run(id(23),'Particular reservado',id(3),id(8),1,1,membroId)
+      const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+      expect(res.status).toBe(200)
+      const body = await res.json()
+      expect(body).toMatchObject({compromissosVisiveisConsultados:true,confirmacaoDisponivel:false,publicoIncompleto:true,achados:[{linha:5,outraLinha:null,tipo:'OCUPACAO_LOCAL'}]})
+      expect(JSON.stringify(body)).not.toContain('reservado')
+      for (const n of [20,21,22,23]) expect(JSON.stringify(body)).not.toContain(id(n))
+    } finally {
+      sqlite.prepare('DELETE FROM eventos WHERE id IN (?,?,?,?)').run(id(20),id(21),id(22),id(23))
+    }
+  })
+
 })
