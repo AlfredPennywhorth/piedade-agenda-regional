@@ -22,7 +22,8 @@ function ambiente() {
   sqlite.prepare('INSERT INTO regionais (id,nome) VALUES (?,?)').run(id(2),'Regional teste')
   sqlite.prepare('INSERT INTO administracoes (id,regional_id,nome) VALUES (?,?,?)').run(id(3),id(2),'Admin teste')
   sqlite.prepare('INSERT INTO setores (id,administracao_id,nome) VALUES (?,?,?)').run(setor,id(3),'Setor teste')
-  sqlite.prepare('INSERT INTO membros (id,nome,ativo) VALUES (?,?,1)').run(ator,'Ator fictício')
+  sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?)').run(id(7),setor,'Casa teste')
+  sqlite.prepare('INSERT INTO membros (id,nome,casa_id,ativo) VALUES (?,?,?,1)').run(ator,'Ator fictício',id(7))
   sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,endereco,numero,cidade,uf) VALUES (?,?,'SETOR',?,'Rua Teste','1','São Paulo','SP')").run(local,'Local teste',setor)
   sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?)').run(funcao,'Função teste','IMP_TESTE')
   return {sqlite,db:drizzle(sqlite,{schema})}
