@@ -7,6 +7,7 @@ import { eventos, seriesRecorrencia, convocacoes, convocacaoFuncoes } from '../d
 import { criarAuditQuery, extrairEscopoDoEvento } from '../services/auditoria'
 import { planejarPersistenciaAgenda2027, LIMITE_OPERACOES_PLANO } from '../services/importacao-agenda-plano'
 
+import { revalidarPlanoInterno } from '../services/importacao-agenda-revalidacao'
 import { digestIdentidadeImportacao } from '../services/importacao-agenda-identidade'
 
 type Registros = Parameters<typeof planejarPersistenciaAgenda2027>[0]
@@ -71,4 +72,22 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
     throw e
   }
   return recibo
+}
+
+// A versão é capturada antes de carregar o contexto; qualquer alteração
+// rastreada durante a leitura ou antes do batch invalida a operação.
+// O laboratório exige que todas as mudanças relevantes incrementem a versão.
+export async function executarRevalidadoLaboratorio(
+  db: any, entrada: unknown, digestPrevia: string, lote: string,
+  carregarContexto: () => Promise<Parameters<typeof revalidarPlanoInterno>[1]>
+) {
+  const estado = await db.get(sql`SELECT versao FROM lab_importacao_estado WHERE id=1`) as {versao:number} | undefined
+  if (!estado || !Number.isSafeInteger(estado.versao)) throw new Error('ESTADO_INDISPONIVEL')
+  const contexto = await carregarContexto()
+  const r = await revalidarPlanoInterno(entrada, contexto, digestPrevia)
+  if (!r.aptoParaEnsaio) throw new Error(r.motivo)
+  const digest = await digestLaboratorio(r.resolvidos, contexto.atorId, contexto.namespace)
+  return executarImportacaoLaboratorio(db, r.resolvidos, contexto.atorId, {
+    namespace: contexto.namespace, lote, digest, versao: estado.versao,
+  })
 }
