@@ -8,4 +8,3 @@ binding = "DB"
 database_name = "agenda-importacao-lab-local"
 database_id = "00000000-0000-4000-8000-000000000000"
 preview_database_id = "00000000-0000-4000-8000-000000000000"
-remote = false
