@@ -5,6 +5,11 @@ on:
     paths:
       - 'apps/worker/test-d1-importacao/**'
       - '.github/workflows/lab-d1-importacao-493.yml'
+      - 'apps/worker/src/test/importacao-agenda-*.ts'
+      - 'apps/worker/src/test/setup.ts'
+      - 'apps/worker/src/services/importacao-agenda-*.ts'
+      - 'apps/worker/src/db/**'
+      - 'apps/worker/drizzle/**'
 permissions:
   contents: read
 jobs:
@@ -50,4 +55,18 @@ jobs:
           done
           test "$ready" = 1
           curl --fail-with-body --silent --show-error --max-time 30 -X POST http://127.0.0.1:8793/ensaio | tee "$tmp/result.json"
-          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.ok!==true || r.casos?.length!==4) process.exit(1)' "$tmp/result.json"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.ok!==true || r.casos?.length!==4 || r.versionamento?.gatilhos!==84 || !r.versionamento.rollback || !r.versionamento.concorrencia) process.exit(1)' "$tmp/result.json"
+          kill "$pid"; wait "$pid" || true; pid=''
+          pnpm exec vite-node test-d1-importacao/exportar-schema-lab.ts "$tmp/schema.json"
+          node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(!Array.isArray(s)||s.length<28||!s.some(x=>/CREATE TABLE.*eventos\b/i.test(x))) process.exit(1); console.log("Objetos do schema de teste:",s.length)' "$tmp/schema.json"
+          pnpm exec wrangler dev --config test-d1-importacao/wrangler.toml --local --ip 127.0.0.1 --port 8794 --persist-to "$tmp/institucional" >> "$tmp/wrangler.log" 2>&1 &
+          pid=$!
+          ready=0
+          for i in $(seq 1 60); do
+            if curl --silent --max-time 2 -o /dev/null http://127.0.0.1:8794/; then ready=1; break; fi
+            kill -0 "$pid" || exit 1
+            sleep 1
+          done
+          test "$ready" = 1
+          curl --fail-with-body --silent --show-error --max-time 60 -H 'Content-Type: application/json' --data-binary @"$tmp/schema.json" http://127.0.0.1:8794/ensaio-institucional | tee "$tmp/institucional.json"
+          node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(r.ok!==true||r.gatilhos!==84||r.tabelas!==28||!r.replay||!r.rollback||JSON.stringify(r.contagem)!=="[1,4,3,3,8,0,1]") process.exit(1)' "$tmp/institucional.json"
