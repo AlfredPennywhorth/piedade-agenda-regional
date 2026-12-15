@@ -85,4 +85,26 @@ describe('catálogo institucional de importação', () => {
     }
   })
 
+  it('autoriza delegação somente para organizador ativo do escopo gerido', async () => {
+    sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?),(?,?,?)').run(id(30),id(3),'Casa A',id(31),id(6),'Casa B')
+    const add = sqlite.prepare('INSERT INTO membros (id,nome,casa_id,ativo) VALUES (?,?,?,?)')
+    add.run(id(32),'Organizador A',id(30),1)
+    add.run(id(33),'Organizador B',id(31),1)
+    add.run(id(34),'Organizador Inativo',id(30),0)
+    const ctx = await carregarCatalogoImportacao(db,membroId,[{tipo:'SETOR',valor:'Setor 3'}])
+    expect(ctx.podeOrganizar?.(id(32),'SETOR',id(3),'TERRITORIAL')).toBe(true)
+    expect(ctx.podeOrganizar?.(id(33),'SETOR',id(3),'TERRITORIAL')).toBe(false)
+    expect(ctx.podeOrganizar?.(id(34),'SETOR',id(3),'TERRITORIAL')).toBe(false)
+    expect(ctx.podeOrganizar?.(id(32),'SETOR',id(6),'TERRITORIAL')).toBe(false)
+  })
+  it('gestão automática da própria Casa não autoriza delegação a terceiro', async () => {
+    const sessao = await criarSessaoAutenticadaTeste(sqlite, 'importacao-sem-delegacao')
+    sqlite.prepare('DELETE FROM acessos_conta WHERE conta_acesso_id = ?').run(sessao.contaId)
+    sqlite.prepare('INSERT INTO membros (id,nome,casa_id,ativo) VALUES (?,?,?,1)').run(id(35),'Terceiro', 'importacao-sem-delegacao-casa')
+    const ctx = await carregarCatalogoImportacao(db,sessao.membroId,[{tipo:'CASA',valor:'importacao-sem-delegacao-casa'}])
+    expect(ctx.podeCriar('CASA','importacao-sem-delegacao-casa','TERRITORIAL')).toBe(true)
+    expect(ctx.podeOrganizar?.(sessao.membroId,'CASA','importacao-sem-delegacao-casa','TERRITORIAL')).toBe(true)
+    expect(ctx.podeOrganizar?.(id(35),'CASA','importacao-sem-delegacao-casa','TERRITORIAL')).toBe(false)
+  })
+
 })
