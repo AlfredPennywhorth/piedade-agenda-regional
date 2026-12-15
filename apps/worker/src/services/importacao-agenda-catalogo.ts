@@ -8,8 +8,8 @@ type Ref = ReferenciaImportacao
 const chave = (tipo: string, id: string) => tipo + ':' + id
 
 // Projeção mínima: nenhuma credencial ou dado de contato. Somente leitura.
-// Organizador e funções ainda dependem de validação de elegibilidade por evento;
-// até essa etapa, o catálogo não autoriza essas referências.
+// Funções ativas são referências; a projeção por evento valida o público.
+// Organizadores permanecem bloqueados até a validação específica por escopo.
 export async function carregarCatalogoImportacao(db: any, membroId: string,
   escoposSolicitados: readonly { tipo: Escopo; valor: string }[]): Promise<ContextoResolucao> {
   const contexto = await carregarContextoPermissoes(db, membroId)
@@ -70,6 +70,8 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
     if (permitidos.has(chave('SETOR', p.setorId))) referencias.add(chave('PA', p.id))
   }
   for (const t of ts) { catalogo.push({ ...t, tipo: 'TIPO_REUNIAO', ativo: true }); referencias.add(chave('TIPO_REUNIAO', t.id)) }
+  const fs = await db.select({ id: s.funcoes.id, nome: s.funcoes.nome, codigo: s.funcoes.codigo }).from(s.funcoes).where(eq(s.funcoes.ativo, true)).all()
+  for (const f of fs) { catalogo.push({ ...f, tipo: 'FUNCAO', ativo: true }); referencias.add(chave('FUNCAO', f.id)) }
   const regionalExterna = await obterRegionalGestaoAgendaExterna(db, membroId)
   const externa = !!regionalExterna && await podeCriarAgendaExterna(db, membroId, regionalExterna)
   return {
