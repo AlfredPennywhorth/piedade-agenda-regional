@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
-import { EventoCreate, SerieCreate } from '@piedade/shared'
+import { EventoCreate, SerieCreate, CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import * as schema from '../db/schema'
 import { setupDb } from './setup'
-import { executarImportacaoLaboratorio, digestLaboratorio } from './importacao-agenda-executor-lab'
+import { executarImportacaoLaboratorio, digestLaboratorio, executarRevalidadoLaboratorio } from './importacao-agenda-executor-lab'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12,'0')
 const ator = id(1), setor = id(4), local = id(5), funcao = id(6)
@@ -96,6 +96,40 @@ describe('Vinculação do conteúdo e recuperação concorrente', () => {
       await expect(executarImportacaoLaboratorio(db,alterada,ator,{...controle,digest:novoDigest})).rejects.toThrow('CONTEUDO_DIFERENTE')
       expect(await executarImportacaoLaboratorio(db,entrada,ator,controle)).toEqual(a)
       expect(snapshot()).toEqual(antes)
+    } finally {sqlite.close()}
+  })
+})
+
+describe('Guarda atômica após revalidação do contexto', () => {
+  it.each(['permissão','cadastro','conflito'])('reverte lote quando muda %s durante a leitura do contexto', async (mudanca) => {
+    const {sqlite,db} = ambiente()
+    try {
+      const { resolverRegistroAgenda2027 } = await import('../services/importacao-agenda-resolver')
+      const { planejarPersistenciaAgenda2027 } = await import('../services/importacao-agenda-plano')
+      const { digestIdentidadeImportacao } = await import('../services/importacao-agenda-identidade')
+      const row: (string|null)[] = Array(29).fill(null)
+      Object.entries({0:'Reunião fictícia',1:'09/01/2027',2:'19:00',3:'21:00',4:'Local teste',6:'PRESENCIAL',7:'TERRITORIAL',8:'SETOR',9:'Setor teste',14:'UNICA',28:'A'}).forEach(([i,v])=>{row[Number(i)]=v})
+      const entrada = {cabecalho:[...CABECALHO_AGENDA_2027],linhas:[row]}
+      const resolucao: Parameters<typeof resolverRegistroAgenda2027>[1] = {
+        catalogo:[{id:setor,tipo:'SETOR',nome:'Setor teste',ativo:true},{id:local,tipo:'LOCAL',nome:'Local teste',ativo:true}],
+        podeUsarReferencia:()=>true,podeCriar:()=>true,
+      }
+      const registro = resolverRegistroAgenda2027(validarLinhasAgenda2027(entrada.cabecalho,entrada.linhas).registros[0],resolucao).registro!
+      const plano = planejarPersistenciaAgenda2027([registro],ator)
+      const namespace = 'teste/2027'
+      const digest = await digestIdentidadeImportacao({atorId:ator,namespace,celulas:entrada,plano:JSON.parse(JSON.stringify({plano,publicos:[[5,[ator]]]}))})
+      const contexto = {atorId:ator,namespace,resolucao,existentes:[],projetarPublico:async()=>[ator],coberturaIntegral:true}
+      const snapshot = () => [...tabelas,'lab_importacao_recibos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t).all())
+      const antes = snapshot()
+      await expect(executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>{
+        // Simula notificação de alteração relevante registrada pelo mecanismo de versão.
+        if (['permissão','cadastro','conflito'].includes(mudanca)) sqlite.exec('UPDATE lab_importacao_estado SET versao=versao+1 WHERE id=1')
+        return contexto
+      })).rejects.toThrow()
+      expect(snapshot()).toEqual(antes)
+      const resultado = await executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>contexto)
+      expect(resultado.eventos).toHaveLength(1)
+      expect(await executarRevalidadoLaboratorio(db,entrada,digest,'lote-guardado',async()=>contexto)).toEqual(resultado)
     } finally {sqlite.close()}
   })
 })
