@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, or, inArray, sql, asc } from 'drizzle-orm'
 import {
@@ -11,6 +12,7 @@ import {
   setores,
   administracoes,
   regionais,
+  gruposTrabalho,
   membros,
   funcoes,
   rsvp,
@@ -18,6 +20,7 @@ import {
 import { ConvocacaoCreate, ConvocacaoUpdate, ConvocacaoFuncaoCreate, AcompanhamentoRsvpQuerySchema } from '@piedade/shared'
 import { executeAtomic } from '../db/batch'
 import { queriesSincronizacaoDcoAtual } from '../services/sincronizacao-dco'
+import { queriesSincronizacaoGtAtual } from '../services/sincronizacao-gt'
 import { condicaoMembroNoPaDoEvento } from '../services/projecao-convocacao-pa'
 import {
   criarAuditQuery,
@@ -81,8 +84,27 @@ convocacoesRouter.get('/', async c => {
     .innerJoin(eventos, eq(convocacoes.eventoId, eventos.id))
     .where(condicao)
     .all()
+
+  const ids: string[] = data.map((item: any) => item.convocacao.id)
+  const funcoesPorConvocacao = new Map<string, string[]>()
+  for (const lote of emLotes(ids, 80)) {
+    const vinculadas = await db.select({
+      convocacaoId: convocacaoFuncoes.convocacaoId,
+      nome: funcoes.nome,
+    }).from(convocacaoFuncoes)
+      .innerJoin(funcoes, eq(funcoes.id, convocacaoFuncoes.funcaoId))
+      .where(inArray(convocacaoFuncoes.convocacaoId, lote))
+      .all()
+    for (const vinculada of vinculadas) {
+      const nomes = funcoesPorConvocacao.get(vinculada.convocacaoId) ?? []
+      nomes.push(vinculada.nome)
+      funcoesPorConvocacao.set(vinculada.convocacaoId, nomes)
+    }
+  }
   return c.json(data.map((item: any) => ({
-    ...item.convocacao, possuiFuncaoDco: Boolean(item.possuiFuncaoDco),
+    ...item.convocacao,
+    possuiFuncaoDco: Boolean(item.possuiFuncaoDco),
+    funcoesConvocadas: funcoesPorConvocacao.get(item.convocacao.id) ?? [],
   })))
 })
 
@@ -178,22 +200,18 @@ convocacoesRouter.post('/', async c => {
 
     return c.json(resultConvocacao, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('CONVOCACAO_EM_EVENTO_INATIVO')) {
+    if (erroContem(err, 'CONVOCACAO_EM_EVENTO_INATIVO')) {
       return c.json({ error: 'Evento associado não existe ou inativo' }, 409)
     }
     if (
-      err.message &&
-      (
-        err.message.includes('UNIQUE constraint failed: convocacoes.evento_id') ||
-        err.message.includes('idx_convocacoes_evento_unico')
-      )
+      (erroContem(err, 'UNIQUE constraint failed: convocacoes.evento_id') || erroContem(err, 'idx_convocacoes_evento_unico'))
     ) {
       return c.json(
         { error: 'Este evento já possui convocação', code: 'CONVOCACAO_EVENTO_EXISTENTE' },
         409
       )
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -257,7 +275,7 @@ convocacoesRouter.patch('/:id', async c => {
           .where(eq(convocacoes.id, id)),
       ])
     } catch (err: any) {
-      if (err.message && err.message.includes('check_status_convocacao')) {
+      if (erroContem(err, 'check_status_convocacao')) {
         return c.json(
           { error: 'Conflito: a convocação deixou de ser um rascunho ou foi alterada por outra operação.' },
           409
@@ -269,7 +287,7 @@ convocacoesRouter.patch('/:id', async c => {
     const updated = await db.select().from(convocacoes).where(eq(convocacoes.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -286,8 +304,15 @@ convocacoesRouter.get('/:id/funcoes', async c => {
   }
 
   const data = await db
-    .select()
+    .select({
+      id: convocacaoFuncoes.id,
+      convocacaoId: convocacaoFuncoes.convocacaoId,
+      funcaoId: convocacaoFuncoes.funcaoId,
+      funcaoNome: funcoes.nome,
+      createdAt: convocacaoFuncoes.createdAt,
+    })
     .from(convocacaoFuncoes)
+    .innerJoin(funcoes, eq(funcoes.id, convocacaoFuncoes.funcaoId))
     .where(eq(convocacaoFuncoes.convocacaoId, id))
     .all()
   return c.json(data)
@@ -344,10 +369,10 @@ convocacoesRouter.post('/:id/funcoes', async c => {
 
     return c.json(resultFuncao, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Função já adicionada a esta convocação' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -455,6 +480,7 @@ convocacoesRouter.post('/:id/publicar', async c => {
       .where(and(eq(casas.pontoAtendimentoId, evento.pontoAtendimentoId), eq(casas.ativo, true)))
     conditions.push(inArray(membros.casaId, casasDoPonto))
   }
+  let guardaEscopoGt = sql`1 = 1`
   const vinculoDco = and(eq(funcoes.codigo, 'DCO'), eq(vinculosFuncionais.casaId, membros.casaId))
   if (evento.casaId) {
     const casasAtivas = db.select({ id: casas.id }).from(casas).where(eq(casas.ativo, true))
@@ -493,11 +519,29 @@ convocacoesRouter.post('/:id/publicar', async c => {
     conditions.push(or(eq(vinculosFuncionais.regionalId, evento.regionalId),
       and(vinculoDco, inArray(vinculosFuncionais.casaId, casasDaRegional)))!)
   } else if (evento.grupoTrabalhoId) {
-    conditions.push(eq(vinculosFuncionais.grupoTrabalhoId, evento.grupoTrabalhoId))
+    const grupo = await db.select({
+      regionalId: gruposTrabalho.regionalId,
+      administracaoId: gruposTrabalho.administracaoId,
+      setorId: gruposTrabalho.setorId,
+    }).from(gruposTrabalho).where(and(
+      eq(gruposTrabalho.id, evento.grupoTrabalhoId),
+      eq(gruposTrabalho.ativo, true),
+    )).get()
+
+    if (!grupo) return c.json({ error: 'Grupo de Trabalho não encontrado ou inativo' }, 400)
+
+    // Revalida o snapshot do GT na transação de publicação, inclusive valores nulos.
+    guardaEscopoGt = sql`EXISTS (SELECT 1 FROM ${gruposTrabalho}
+      WHERE ${gruposTrabalho.id} = ${evento.grupoTrabalhoId}
+        AND ${gruposTrabalho.ativo} = 1
+        AND ${gruposTrabalho.regionalId} IS ${grupo.regionalId ?? null}
+        AND ${gruposTrabalho.administracaoId} IS ${grupo.administracaoId ?? null}
+        AND ${gruposTrabalho.setorId} IS ${grupo.setorId ?? null})`
   }
 
-  // Realiza query juntando vinculosFuncionais e membros
-  const destinatariosValidos = await db
+  // GT materializa destinatários exclusivamente no batch, evitando snapshots
+  // obsoletos de vínculos inativados ou transferidos entre leitura e gravação.
+  const destinatariosValidos = evento.grupoTrabalhoId ? [] : await db
     .select({
       membroId: membros.id,
       funcaoId: vinculosFuncionais.funcaoId,
@@ -582,9 +626,14 @@ convocacoesRouter.post('/:id/publicar', async c => {
       for (const lote of emLotes(evidenciasToInsert, 15)) {
         queries.push(qdb.insert(convocacaoDestinatarioEvidencias).values(lote))
       }
-      // Inclui DCO automáticos reativados após a preparação do snapshot.
-      // A publicação e a reativação consultam o estado efetivo dentro do batch.
-      queries.push(...queriesSincronizacaoDcoAtual(qdb, nowIso, { convocacaoId: id }))
+      if (evento.grupoTrabalhoId) {
+        // Única origem de destinatários e evidências para GT: estado efetivo
+        // dos vínculos e membros dentro da transação de publicação.
+        queries.push(...queriesSincronizacaoGtAtual(qdb, nowIso, { convocacaoId: id }))
+      } else {
+        // Inclui DCO automáticos reativados após a preparação do snapshot.
+        queries.push(...queriesSincronizacaoDcoAtual(qdb, nowIso, { convocacaoId: id }))
+      }
 
       // 3. AUDITORIA
       queries.push(
@@ -614,7 +663,12 @@ convocacoesRouter.post('/:id/publicar', async c => {
               sql`CASE WHEN ${convocacoes.updatedAt} = ${nowIso}
               AND EXISTS (SELECT 1 FROM ${eventos} WHERE ${eventos.id} = ${convocacoes.eventoId}
                 AND ${eventos.pontoAtendimentoId} IS ${evento.pontoAtendimentoId ?? null}
-                AND ${eventos.setorId} IS ${evento.setorId ?? null})
+                AND ${eventos.setorId} IS ${evento.setorId ?? null}
+                AND ${eventos.regionalId} IS ${evento.regionalId ?? null}
+                AND ${eventos.administracaoId} IS ${evento.administracaoId ?? null}
+                AND ${eventos.casaId} IS ${evento.casaId ?? null}
+                AND ${eventos.grupoTrabalhoId} IS ${evento.grupoTrabalhoId ?? null})
+              AND (${guardaEscopoGt})
               THEN ${convocacoes.status} ELSE 'ABORT_OCC' END` as any,
           })
           .where(eq(convocacoes.id, id))
@@ -627,7 +681,7 @@ convocacoesRouter.post('/:id/publicar', async c => {
       .from(convocacaoDestinatarios).where(eq(convocacaoDestinatarios.convocacaoId, id)).get()
     return c.json({ success: true, destinatariosGerados: total.total })
   } catch (err: any) {
-    if (err.message && err.message.includes('check_status_convocacao')) {
+    if (erroContem(err, 'check_status_convocacao')) {
       return c.json(
         { error: 'Conflito: a convocação foi alterada enquanto o snapshot era processado.' },
         409

@@ -1,3 +1,4 @@
+import { erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, inArray } from 'drizzle-orm'
 import { regionais } from '../db/schema'
@@ -71,7 +72,7 @@ regionaisRouter.post('/', async (c) => {
     const result = await db.select().from(regionais).where(eq(regionais.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -105,6 +106,6 @@ regionaisRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(regionais).where(eq(regionais.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

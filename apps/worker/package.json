@@ -14,10 +14,10 @@
     "db:migrate:local": "wrangler d1 migrations apply piedade-agenda-db --local --env development"
   },
   "dependencies": {
-    "@piedade/shared": "workspace:*",
     "@block65/webcrypto-web-push": "^1.0.2",
-    "drizzle-orm": "^0.38.3",
-    "hono": "^4.6.17"
+    "@piedade/shared": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.13.16"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20241230.0",

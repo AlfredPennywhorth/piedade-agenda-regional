@@ -51,7 +51,7 @@ const MOCK_SERIES = [
 ]
 
 const MOCK_LOOKUPS = {
-  locais: [{ id: '9f8b7c6d-5e4f-3a2b-1c0d-e9f8a7b6c5d4', nome: 'Sede Regional' }],
+  locais: [{ id: '9f8b7c6d-5e4f-4a2b-8c0d-e9f8a7b6c5d4', nome: 'Sede Regional' }],
   membros: [{ id: '2b4c13a0-7f2e-4b9d-a8e5-3d5f9c8b7a6d', nome: 'João' }],
   regionais: [{ id: 'd290f1ee-6c54-4b01-90e6-d701748f0851', nome: 'SP' }],
   administracoes: [],
@@ -150,7 +150,7 @@ describe('SeriesView', () => {
     expect(screen.getByLabelText(/URL Online \*/i)).toBeInTheDocument()
 
     // Preenche ambos
-    fireEvent.change(screen.getByLabelText(/Local \*/i), { target: { value: '9f8b7c6d-5e4f-3a2b-1c0d-e9f8a7b6c5d4' } })
+    fireEvent.change(screen.getByLabelText(/Local \*/i), { target: { value: '9f8b7c6d-5e4f-4a2b-8c0d-e9f8a7b6c5d4' } })
     fireEvent.change(screen.getByLabelText(/URL Online \*/i), { target: { value: 'https://zoom.us' } })
 
     // Altera para PRESENCIAL (deve esconder URL Online)
@@ -178,7 +178,7 @@ describe('SeriesView', () => {
     const payload = vi.mocked(apiClient.postWithAuth).mock.calls[0][1] as any
     expect(payload.modalidade).toBe('PRESENCIAL')
     expect(payload.urlOnline).toBeNull()
-    expect(payload.localId).toBe('9f8b7c6d-5e4f-3a2b-1c0d-e9f8a7b6c5d4')
+    expect(payload.localId).toBe('9f8b7c6d-5e4f-4a2b-8c0d-e9f8a7b6c5d4')
   })
 
   it('deve apresentar os campos condicionais corretos para as frequências e validar o formulário (role="alert")', async () => {

@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, gt, inArray, sql } from 'drizzle-orm'
 import {
@@ -21,6 +22,7 @@ import { CreateVinculoFuncionalSchema, UpdateVinculoFuncionalSchema } from '@pie
 import { authMiddleware } from '../middleware/auth'
 import { eMasterSistema, obterRegionalDoEscopo, regionaisAdministradas } from '../security/permissoes'
 import { executarOperacaoComAudit, executarOperacaoComAudits } from '../services/auditoria'
+import { queriesSincronizacaoGtAtual } from '../services/sincronizacao-gt'
 
 export const vinculosFuncionaisRouter = new Hono<any>()
 
@@ -102,7 +104,9 @@ function escopoDoVinculo(vinculo: any): {
 function eventoCorrespondeAoVinculo(evento: any, vinculo: any, hierarquiaDco: {
   casaId: string; pontoAtendimentoId: string | null; setorId: string; administracaoId: string; regionalId: string
   casaAtiva: boolean; setorAtivo: boolean; administracaoAtiva: boolean; regionalAtiva: boolean
-} | null, dcoAutomatico: boolean): boolean {
+} | null, dcoAutomatico: boolean, escopoGrupo: {
+  regionalId: string | null; administracaoId: string | null; setorId: string | null
+} | null = null): boolean {
   // Apenas o DCO automático segue a hierarquia da Casa, respeitando os níveis ativos.
   // O evento de Setor não exige Administração ativa; o de Casa exige Casa ativa.
   if (dcoAutomatico) {
@@ -122,11 +126,18 @@ function eventoCorrespondeAoVinculo(evento: any, vinculo: any, hierarquiaDco: {
       && evento.regionalId === hierarquiaDco.regionalId
     return false
   }
+  if (evento.grupoTrabalhoId) {
+    if (vinculo.grupoTrabalhoId) return evento.grupoTrabalhoId === vinculo.grupoTrabalhoId
+    if (vinculo.regionalId) return escopoGrupo?.regionalId === vinculo.regionalId
+    if (vinculo.administracaoId) return escopoGrupo?.administracaoId === vinculo.administracaoId
+    if (vinculo.setorId) return escopoGrupo?.setorId === vinculo.setorId
+    return false
+  }
   if (vinculo.regionalId) return evento.regionalId === vinculo.regionalId
   if (vinculo.administracaoId) return evento.administracaoId === vinculo.administracaoId
   if (vinculo.setorId) return evento.setorId === vinculo.setorId
   if (vinculo.casaId) return evento.casaId === vinculo.casaId
-  if (vinculo.grupoTrabalhoId) return evento.grupoTrabalhoId === vinculo.grupoTrabalhoId
+  if (vinculo.grupoTrabalhoId) return false
   return false
 }
 
@@ -136,7 +147,7 @@ type SincronizacaoConvocacao = {
   destinatarioNovo: boolean
 }
 
-export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, assumirMembroAtivo = false, casaDestinoId?: string): Promise<SincronizacaoConvocacao[]> {
+export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, assumirMembroAtivo = false, casaDestinoId?: string, excluirGt = false): Promise<SincronizacaoConvocacao[]> {
   if (!vinculo?.ativo) return []
 
   if (!assumirMembroAtivo) {
@@ -205,8 +216,28 @@ export async function prepararSincronizacaoConvocacoes(db: any, vinculo: any, as
     .all()
 
   const resultado: SincronizacaoConvocacao[] = []
+  const escoposGrupos = new Map<string, {
+    regionalId: string | null; administracaoId: string | null; setorId: string | null
+  } | null>()
   for (const candidata of candidatas) {
-    if (!eventoCorrespondeAoVinculo(candidata.evento, vinculo, hierarquiaDco, !!dcoAutomatico)) continue
+    if (excluirGt && candidata.evento.grupoTrabalhoId) continue
+    let escopoGrupo = null
+    if (candidata.evento.grupoTrabalhoId) {
+      const grupoId = candidata.evento.grupoTrabalhoId
+      if (!escoposGrupos.has(grupoId)) {
+        const grupo = await db.select({
+          regionalId: gruposTrabalho.regionalId,
+          administracaoId: gruposTrabalho.administracaoId,
+          setorId: gruposTrabalho.setorId,
+        }).from(gruposTrabalho).where(and(
+          eq(gruposTrabalho.id, grupoId),
+          eq(gruposTrabalho.ativo, true),
+        )).get()
+        escoposGrupos.set(grupoId, grupo ?? null)
+      }
+      escopoGrupo = escoposGrupos.get(grupoId) ?? null
+    }
+    if (!eventoCorrespondeAoVinculo(candidata.evento, vinculo, hierarquiaDco, !!dcoAutomatico, escopoGrupo)) continue
 
     const existente = await db
       .select({ id: convocacaoDestinatarios.id })
@@ -506,13 +537,14 @@ vinculosFuncionaisRouter.post('/', async (c) => {
 
     const vinculoNovo = { id, ...parsed }
     const agoraIso = new Date().toISOString()
-    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoNovo)
+    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoNovo, false, undefined, true)
 
     await executarOperacaoComAudit(
       db,
       (qdb) => [
         qdb.insert(vinculosFuncionais).values(vinculoNovo),
         ...queriesSincronizacaoConvocacoes(qdb, vinculoNovo, sincronizacoes, agoraIso),
+        ...queriesSincronizacaoGtAtual(qdb, agoraIso, { vinculoId: id }),
       ],
       {
         acao: 'VINCULO_FUNCIONAL_CRIADO',
@@ -521,23 +553,25 @@ vinculosFuncionaisRouter.post('/', async (c) => {
         recursoId: id,
         escopoTipo: escopo.tipo,
         escopoId: escopo.id,
-        contexto: {
-          membroId: parsed.membroId,
-          funcaoId: parsed.funcaoId,
-          convocacoesSincronizadas: sincronizacoes.length,
-        },
+        contexto: sql`json_object(
+          'membroId', ${parsed.membroId},
+          'funcaoId', ${parsed.funcaoId},
+          'convocacoesSincronizadas', (SELECT count(DISTINCT d.convocacao_id) FROM ${convocacaoDestinatarioEvidencias} ev
+            JOIN ${convocacaoDestinatarios} d ON d.id = ev.convocacao_destinatario_id
+            WHERE ev.vinculo_funcional_id = ${id})
+        )` as any,
       }
     )
     const result = await db.select().from(vinculosFuncionais).where(eq(vinculosFuncionais.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Membro, função ou escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Este vínculo já existe e está ativo neste escopo' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -621,7 +655,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
       ...vinculoResultante,
       origem: null,
     }
-    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoResultanteManual)
+    const sincronizacoes = await prepararSincronizacaoConvocacoes(db, vinculoResultanteManual, false, undefined, true)
 
     if (moveuEscopo) {
       await executarOperacaoComAudits(
@@ -631,6 +665,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
             .set(atualizacaoManual)
             .where(eq(vinculosFuncionais.id, id)),
           ...queriesSincronizacaoConvocacoes(qdb, vinculoResultanteManual, sincronizacoes, agoraAtualizacao),
+          ...queriesSincronizacaoGtAtual(qdb, agoraAtualizacao, { vinculoId: id }),
         ],
         [
           {
@@ -671,6 +706,7 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
             .set(atualizacaoManual)
             .where(eq(vinculosFuncionais.id, id)),
           ...queriesSincronizacaoConvocacoes(qdb, vinculoResultanteManual, sincronizacoes, agoraAtualizacao),
+          ...queriesSincronizacaoGtAtual(qdb, agoraAtualizacao, { vinculoId: id }),
         ],
         {
           acao: 'VINCULO_FUNCIONAL_ATUALIZADO',
@@ -686,12 +722,12 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(vinculosFuncionais).where(eq(vinculosFuncionais.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Membro, função ou escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Este vínculo já existe e está ativo neste escopo' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
