@@ -1,0 +1,70 @@
+import { beforeAll, afterAll, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { Hono } from 'hono'
+import * as schema from '../db/schema'
+import { setupDb } from './setup'
+import { criarSessaoAutenticadaTeste, mesclarAutorizacao } from './auth-test-helper'
+import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import { importacaoAgendaRouter } from '../routes/importacao-agenda'
+import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
+import type { Variables } from '../middleware/auth'
+
+const sqlite = new Database(':memory:')
+sqlite.pragma('foreign_keys = ON')
+const db = drizzle(sqlite, { schema })
+const app = new Hono<{ Variables: Variables }>()
+app.use('*', async (c, next) => { c.set('db', db); await next() })
+app.route('/importacao', importacaoAgendaRouter)
+let token = '', membroId = ''
+const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+beforeAll(async () => {
+  setupDb(sqlite)
+  const sessao = await criarSessaoAutenticadaTeste(sqlite, 'importacao-catalogo')
+  token = sessao.token
+  membroId = sessao.membroId
+  sqlite.prepare("DELETE FROM acessos_conta WHERE conta_acesso_id = ?").run(sessao.contaId)
+  for (const [r,a,t] of [[1,2,3],[4,5,6]]) {
+    sqlite.prepare('INSERT INTO regionais (id,nome) VALUES (?,?)').run(id(r), 'Regional '+r)
+    sqlite.prepare('INSERT INTO administracoes (id,regional_id,nome) VALUES (?,?,?)').run(id(a),id(r),'Admin '+a)
+    sqlite.prepare('INSERT INTO setores (id,administracao_id,nome) VALUES (?,?,?)').run(id(t),id(a),'Setor '+t)
+  }
+  sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(7),sessao.contaId,id(3))
+  for (const [n,t,owner] of [[8,3,null],[9,6,null],[10,3,membroId]] as const) {
+    sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,proprietario_membro_id,endereco,numero,cidade,uf) VALUES (?,?,'SETOR',?,?, 'Rua Teste','1','São Paulo','SP')").run(id(n),'Local '+n,id(t),owner)
+  }
+})
+afterAll(() => sqlite.close())
+function entrada(setor = 'Setor 3', local = 'Local 8') {
+  const row: (string | null)[] = Array(29).fill(null)
+  Object.entries({0:'Reunião teste',1:'09/01/2027',2:'19:00',3:'21:00',4:local,6:'PRESENCIAL',7:'TERRITORIAL',8:'SETOR',9:setor,14:'UNICA',28:'TESTE-01'}).forEach(([i,v]) => { row[Number(i)] = v })
+  return {cabecalho: [...CABECALHO_AGENDA_2027], linhas:[row]}
+}
+describe('catálogo institucional de importação', () => {
+  it('autoriza somente o setor gerido e exclui locais particulares', async () => {
+    const ctx = await carregarCatalogoImportacao(db,membroId,[{tipo:'SETOR',valor:'Setor 3'},{tipo:'SETOR',valor:'Setor 6'}])
+    expect(ctx.podeCriar('SETOR',id(3),'TERRITORIAL')).toBe(true)
+    expect(ctx.podeCriar('SETOR',id(6),'TERRITORIAL')).toBe(false)
+    expect(ctx.catalogo.some(r => r.id === id(10))).toBe(false)
+    expect(ctx.podeUsarReferencia(ctx.catalogo.find(r => r.id === id(9))!)).toBe(false)
+  })
+  it('nega prévia sem autenticação', async () => {
+    const res = await app.request('/importacao/previa',{method:'POST',body:JSON.stringify(entrada())})
+    expect(res.status).toBe(401)
+  })
+  it('prévia autorizada não permite confirmação nem grava eventos', async () => {
+    const antes = sqlite.prepare('SELECT count(*) AS n FROM eventos').get()
+    const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({erros:[],totalOcorrencias:1,confirmacaoDisponivel:false,conflitosExistentesVerificados:false})
+    expect(sqlite.prepare('SELECT count(*) AS n FROM eventos').get()).toEqual(antes)
+  })
+  it.each([['Setor 6','Local 9'],['Setor 3','Local 9'],['Setor 3','Local 10']])('bloqueia referência fora do escopo ou particular %s %s',async (setor,local) => {
+    const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada(setor,local))}))
+    expect(res.status).toBe(200)
+    const body = await res.json() as {erros:unknown[];linhasValidas:unknown[]}
+    expect(body.erros.length).toBeGreaterThan(0)
+    expect(body.linhasValidas).toEqual([])
+    expect(JSON.stringify(body)).not.toContain(id(6))
+  })
+})
