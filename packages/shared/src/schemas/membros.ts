@@ -34,7 +34,7 @@ export const UpdateMembroSchema = z.object({
         })
       }
     }
-  }).transform(val => (val ? normalizarCelular(val) : null)),
+  }).transform(val => (val ? normalizarCelular(val) : null)).optional(),
   casaId: z.string().uuid("casaId deve ser um UUID válido").optional(),
   ativo: z.boolean().optional(),
 }).strict()

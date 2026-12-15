@@ -10,5 +10,5 @@ export const EspacoLocalCreate = z.object({
 
 export type EspacoLocalCreateInput = z.infer<typeof EspacoLocalCreate>
 
-export const EspacoLocalUpdate = EspacoLocalCreate.partial()
+export const EspacoLocalUpdate = EspacoLocalCreate.partial().extend({ ativo: z.boolean().optional() })
 export type EspacoLocalUpdateInput = z.infer<typeof EspacoLocalUpdate>

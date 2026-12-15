@@ -18,7 +18,7 @@ export type UfBrasilEnum = z.infer<typeof UfBrasil>
 
 const CODIGOS_PAIS_ISO = PAISES_ISO.map(([codigo]) => codigo) as [string, ...string[]]
 export const CodigoPaisISO2 = z.enum(CODIGOS_PAIS_ISO, {
-  errorMap: () => ({ message: 'País deve usar código ISO 3166-1 alpha-2 válido' }),
+  error: 'País deve usar código ISO 3166-1 alpha-2 válido',
 })
 export type CodigoPaisISO2Type = z.infer<typeof CodigoPaisISO2>
 
@@ -214,7 +214,17 @@ export type EventoCreateInput = z.infer<typeof EventoCreate>
 // In this project structure, often updates supply all required fields or the backend merges them before validation.
 // If the backend merges them, validating the merged object with EventoCreate is better.
 // If the backend doesn't, we should provide a partial schema without full validation.
-export const EventoUpdate = z.object(baseEvento).partial().superRefine((data: any, ctx: z.RefinementCtx) => {
+// PATCH must never synthesize omitted fields, including in Zod 4.
+export const baseEventoUpdate = {
+  ...baseEvento,
+  abrangencia: AbrangenciaEvento.optional(),
+  ativo: z.boolean().optional(),
+  possuiManha: z.boolean().optional(),
+  possuiTarde: z.boolean().optional(),
+  possuiNoite: z.boolean().optional(),
+}
+
+export const EventoUpdate = z.object(baseEventoUpdate).partial().superRefine((data: any, ctx: z.RefinementCtx) => {
   // Only validate things if they are provided, but this is complex for partials.
   // We'll skip complex cross-field validation for partial updates here unless both fields are present.
   if (data.inicioEm && data.fimEm) {
