@@ -2,6 +2,10 @@ import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, validarLinhasAgenda20
 import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
 import { expandirImportacao, detectarAchadosImportacao, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 
+import { projetarDestinatariosImportacao } from './importacao-agenda-elegibilidade'
+
+type Resolvido = NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>
+
 type Celula = string | number | null
 const LIMITE_TEXTO_TOTAL = 2 * 1024 * 1024
 
@@ -34,16 +38,50 @@ export function validarEntradaPrevia(entrada: unknown): { cabecalho: Celula[]; l
 // antes de decodificar JSON. Não retorna payloads resolvidos ou IDs privados.
 export function prepararPreviaAgenda2027(entrada: unknown, contexto: ContextoResolucao,
   existentes: readonly OcorrenciaImportacao[]) {
+  return montarPrevia(resolverEntrada(entrada, contexto), existentes)
+}
+
+function resolverEntrada(entrada: unknown, contexto: ContextoResolucao) {
   const { cabecalho, linhas } = validarEntradaPrevia(entrada)
   const estrutural = validarLinhasAgenda2027(cabecalho, linhas)
   const erros = [...estrutural.erros]
-  const resolvidos: NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>[] = []
+  const resolvidos: Resolvido[] = []
   for (const r of estrutural.registros) {
     const resultado = resolverRegistroAgenda2027(r, contexto)
     erros.push(...resultado.erros)
     if (resultado.registro) resolvidos.push(resultado.registro)
   }
-  const ocorrencias = expandirImportacao(resolvidos)
+  return { erros, resolvidos }
+}
+
+// Projeta uma vez por linha, não por ocorrência de série. Identificadores
+// ficam no servidor. Sem convocação, não presumir público inexistente.
+export async function prepararPreviaAgenda2027ComPublico(db: any, entrada: unknown, contexto: ContextoResolucao,
+  existentes: readonly OcorrenciaImportacao[]) {
+  const dados = resolverEntrada(entrada, contexto)
+  const publicos = new Map<number, string[]>()
+  const validos: Resolvido[] = []
+  let total = 0
+  for (const r of dados.resolvidos) {
+    if (r.convocacao) {
+      try {
+        const publico = await projetarDestinatariosImportacao(db, r.payload, r.convocacao.funcaoIds)
+        if (total + publico.length > 100000) throw new Error('Limite de público')
+        total += publico.length
+        publicos.set(r.linha, publico)
+      } catch {
+        dados.erros.push({ linha: r.linha, campo: 'Funções convocadas', mensagem: 'Não foi possível projetar os destinatários elegíveis' })
+        continue
+      }
+    }
+    validos.push(r)
+  }
+  return montarPrevia({ erros: dados.erros, resolvidos: validos }, existentes, publicos)
+}
+
+function montarPrevia({ erros, resolvidos }: ReturnType<typeof resolverEntrada>, existentes: readonly OcorrenciaImportacao[],
+  publicos = new Map<number, string[]>()) {
+  const ocorrencias = expandirImportacao(resolvidos).map(o => ({ ...o, membrosIds: o.linha === null ? undefined : publicos.get(o.linha) }))
   const conflitos = detectarAchadosImportacao(ocorrencias, existentes)
   return {
     erros,
