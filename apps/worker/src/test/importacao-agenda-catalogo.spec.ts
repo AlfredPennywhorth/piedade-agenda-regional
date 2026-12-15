@@ -8,6 +8,8 @@ import { criarSessaoAutenticadaTeste, mesclarAutorizacao } from './auth-test-hel
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
 import { importacaoAgendaRouter } from '../routes/importacao-agenda'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
+import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
+import { carregarContextoPermissoes } from '../security/permissoes'
 import type { Variables } from '../middleware/auth'
 
 const sqlite = new Database(':memory:')
@@ -59,6 +61,16 @@ describe('catálogo institucional de importação', () => {
     expect(await res.json()).toMatchObject({erros:[],totalOcorrencias:1,confirmacaoDisponivel:false,conflitosExistentesVerificados:false})
     expect(sqlite.prepare('SELECT count(*) AS n FROM eventos').get()).toEqual(antes)
   })
+  it.each([['Setor 3','Local 8',true],['Setor 6','Local 9',false]] as const)('normaliza escopo sem ampliar autorização: %s',async (setor,local,permitido) => {
+    const payload = entrada(setor,local)
+    payload.linhas[0][8] = ' SETOR '
+    const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))
+    expect(res.status).toBe(200)
+    const body = await res.json() as {erros:unknown[];linhasValidas:unknown[];confirmacaoDisponivel:boolean}
+    expect(body.linhasValidas).toHaveLength(permitido ? 1 : 0)
+    expect(body.erros.length === 0).toBe(permitido)
+    expect(body.confirmacaoDisponivel).toBe(false)
+  })
   it.each([['Setor 6','Local 9'],['Setor 3','Local 9'],['Setor 3','Local 10']])('bloqueia referência fora do escopo ou particular %s %s',async (setor,local) => {
     const res = await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada(setor,local))}))
     expect(res.status).toBe(200)
@@ -82,6 +94,39 @@ describe('catálogo institucional de importação', () => {
       for (const n of [20,21,22,23]) expect(JSON.stringify(body)).not.toContain(id(n))
     } finally {
       sqlite.prepare('DELETE FROM eventos WHERE id IN (?,?,?,?)').run(id(20),id(21),id(22),id(23))
+    }
+  })
+
+  it('preserva destinatários de publicação entre consultas e distingue público vazio de desconhecido', async () => {
+    const inserir = sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id,criador_membro_id) VALUES (?,?,'PRESENCIAL','2027-01-09T22:00:00.000Z','2027-01-10T00:00:00.000Z',?,?,?)")
+    try {
+      for (const n of [50,51,52,53]) inserir.run(id(n),'Evento teste '+n,id(3),id(8),membroId)
+      const convocar = sqlite.prepare('INSERT INTO convocacoes (id,evento_id,status) VALUES (?,?,?)')
+      convocar.run(id(54),id(50),'PUBLICADA')
+      convocar.run(id(55),id(51),'RASCUNHO')
+      convocar.run(id(56),id(52),'PUBLICADA')
+      const destinatario = sqlite.prepare('INSERT INTO convocacao_destinatarios (id,convocacao_id,membro_id) VALUES (?,?,?)')
+      destinatario.run(id(57),id(54),membroId)
+      const contexto = await carregarContextoPermissoes(db,membroId)
+      let publicou = false
+      const concorrente = drizzle(sqlite,{schema,logger:{logQuery(query) {
+        if (!publicou && query.includes('inner join "convocacao_destinatarios"')) {
+          sqlite.prepare("UPDATE convocacoes SET status='PUBLICADA' WHERE id=?").run(id(55))
+          destinatario.run(id(58),id(55),membroId)
+          publicou = true
+        }
+      }}})
+      const ocorrencias = await carregarCompromissosImportacao(concorrente,contexto)
+      const publico = (n:number) => ocorrencias.find(o=>o.chave===id(n))?.membrosIds
+      expect(publicou).toBe(true)
+      expect(publico(50)).toEqual([membroId])
+      expect(publico(51)).toEqual(publico(50))
+      expect(publico(52)).toEqual([])
+      expect(publico(53)).toBeUndefined()
+    } finally {
+      sqlite.prepare('DELETE FROM convocacao_destinatarios WHERE id IN (?,?)').run(id(57),id(58))
+      sqlite.prepare('DELETE FROM convocacoes WHERE id IN (?,?,?)').run(id(54),id(55),id(56))
+      sqlite.prepare('DELETE FROM eventos WHERE id IN (?,?,?,?)').run(id(50),id(51),id(52),id(53))
     }
   })
 

@@ -4,6 +4,7 @@ import type { resolverRegistroAgenda2027 } from './importacao-agenda-resolver'
 
 type Resolvido = NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>
 export const LIMITE_OCORRENCIAS_IMPORTACAO = 10000
+export class SerieSemOcorrencias extends Error {}
 const LIMITE_COMPARACOES = 500000
 const LIMITE_ACHADOS = 10000
 
@@ -50,7 +51,7 @@ export function expandirImportacao(registros: readonly Resolvido[]): OcorrenciaI
     } else {
       const p = SerieCreate.parse(r.payload)
       const ocorrencias = generateOccurrences(p)
-      if (!ocorrencias.length) throw new Error('Linha ' + r.linha + ': série sem ocorrências')
+      if (!ocorrencias.length) throw new SerieSemOcorrencias('Linha ' + r.linha + ': série sem ocorrências')
       for (const [i, o] of ocorrencias.entries()) {
         saida.push({ ...o, chave: r.linha + ':' + i, linha: r.linha, titulo: p.titulo,
           modalidade: p.modalidade, localId: p.localId, espacoId: p.espacoId,
@@ -86,8 +87,8 @@ export function detectarAchadosImportacao(importadas: readonly OcorrenciaImporta
     for (let j = i + 1; j < todos.length; j++) {
       const b = todos[j]
       if (b.inicio > a.fim + JANELA_TRANSICAO_MS) break
-      if (++comparacoes > LIMITE_COMPARACOES) throw new Error('Limite de comparações excedido; divida a importação')
       if (a.o.linha === null && b.o.linha === null) continue
+      if (++comparacoes > LIMITE_COMPARACOES) throw new Error('Limite de comparações excedido; divida a importação')
       const emitir = (tipo: AchadoImportacao['tipo']) => {
         const primeiro = a.o.linha !== null ? a.o : b.o
         const outro = primeiro === a.o ? b.o : a.o

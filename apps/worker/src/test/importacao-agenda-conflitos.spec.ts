@@ -36,6 +36,19 @@ describe('prévia de conflitos de importação', () => {
     expect(r.achados).toEqual([{ linha: 5, outraLinha: null, tipo: 'OCUPACAO_LOCAL', inicioEm: base.inicioEm }])
     expect(JSON.stringify(r)).not.toContain('RESERVADO')
   })
+  it('não consome limite com pares de compromissos existentes recorrentes', () => {
+    const existentes = Array.from({length: 52}, (_, semana) => Array.from({length: 150}, (_, i) => ({
+      ...base, linha: null, chave: semana + ':' + i, titulo: 'Existente ' + i,
+      inicioEm: new Date(Date.UTC(2027,0,3+semana*7,12)).toISOString(),
+      fimEm: new Date(Date.UTC(2027,0,3+semana*7,14)).toISOString(),
+    }))).flat()
+    const importada = { ...base, inicioEm: '2027-01-05T12:00:00Z', fimEm: '2027-01-05T14:00:00Z' }
+    expect(detectarAchadosImportacao([importada], existentes).achados).toEqual([])
+  })
+  it('mantém limite para pares que incluem importações', () => {
+    const importadas = Array.from({length: 1001}, (_, i) => segundo({linha:i+5,chave:String(i),titulo:'Importada '+i,localId:null,membrosIds:[]}))
+    expect(()=>detectarAchadosImportacao(importadas,[])).toThrow(/Limite de comparações/)
+  })
   it('rejeita intervalo inválido', () => {
     expect(() => tipos(segundo({ fimEm: 'inválido' }))).toThrow(/Intervalo/)
   })

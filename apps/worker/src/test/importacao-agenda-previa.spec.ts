@@ -28,6 +28,29 @@ describe('pré-validação da importação Agenda 2027', () => {
     expect(JSON.stringify(r)).not.toContain(setor)
     expect(JSON.stringify(r)).not.toContain(local)
   })
+  it('relata série sem ocorrências por linha e preserva evento único válido', () => {
+    const payload = entrada()
+    const serie = [...payload.linhas[0]]
+    serie[1] = '01/02/2027'
+    serie[14] = 'MENSAL_DIA_FIXO'
+    serie[15] = '28/02/2027'
+    serie[17] = '31'
+    serie[28] = 'SERIE-VAZIA'
+    payload.linhas.unshift(serie)
+    expect(prepararPreviaAgenda2027(payload, ctx, [])).toMatchObject({
+      erros: [{linha:5,campo:'Recorrência',mensagem:expect.stringContaining('sem ocorrências')}],
+      linhasValidas: [{linha:6,tipo:'EVENTO'}], totalOcorrencias:1, confirmacaoDisponivel:false,
+    })
+  })
+  it('preserva limite agregado de expansão de séries', () => {
+    const payload = entrada()
+    const serie = [...payload.linhas[0]]
+    serie[1] = '01/01/2027'
+    serie[14] = 'DIARIA'
+    serie[15] = '31/12/2027'
+    payload.linhas = Array.from({length:28},(_,i)=>{const linha=[...serie];linha[28]='SERIE-'+i;return linha})
+    expect(()=>prepararPreviaAgenda2027(payload,ctx,[])).toThrow(/Limite de ocorrências/)
+  }, 30000)
   it('não aceita contexto ou permissões fornecidos pelo cliente', () => {
     expect(() => validarEntradaPrevia({ ...entrada(), podeCriar: true })).toThrow(/Campos/)
   })

@@ -1,6 +1,6 @@
 import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
-import { expandirImportacao, detectarAchadosImportacao, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
+import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 
 import { projetarDestinatariosImportacao } from './importacao-agenda-elegibilidade'
 
@@ -81,11 +81,25 @@ export async function prepararPreviaAgenda2027ComPublico(db: any, entrada: unkno
 
 function montarPrevia({ erros, resolvidos }: ReturnType<typeof resolverEntrada>, existentes: readonly OcorrenciaImportacao[],
   publicos = new Map<number, string[]>()) {
-  const ocorrencias = expandirImportacao(resolvidos).map(o => ({ ...o, membrosIds: o.linha === null ? undefined : publicos.get(o.linha) }))
+  const ocorrencias: OcorrenciaImportacao[] = []
+  const validos: Resolvido[] = []
+  for (const r of resolvidos) {
+    let expandidas: OcorrenciaImportacao[]
+    try {
+      expandidas = expandirImportacao([r])
+    } catch (e) {
+      if (!(e instanceof SerieSemOcorrencias)) throw e
+      erros.push({ linha: r.linha, campo: 'Recorrência', mensagem: 'Série sem ocorrências no período informado' })
+      continue
+    }
+    if (ocorrencias.length + expandidas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new Error('Limite de ocorrências da importação excedido')
+    for (const o of expandidas) ocorrencias.push({ ...o, membrosIds: publicos.get(r.linha) })
+    validos.push(r)
+  }
   const conflitos = detectarAchadosImportacao(ocorrencias, existentes)
   return {
     erros,
-    linhasValidas: resolvidos.map(r => ({ linha: r.linha, tipo: r.tipo, possuiConvocacao: r.convocacao !== null })),
+    linhasValidas: validos.map(r => ({ linha: r.linha, tipo: r.tipo, possuiConvocacao: r.convocacao !== null })),
     totalOcorrencias: ocorrencias.length,
     achados: conflitos.achados,
     publicoIncompleto: conflitos.publicoIncompleto,

@@ -47,6 +47,16 @@ describe('Interface de pré-validação XLSX', () => {
       method: 'POST', body: JSON.stringify(entrada()), cache: 'no-store',
     }))
   })
+  it('distingue ocorrências recorrentes por data e horário de São Paulo', async () => {
+    vi.mocked(fetchWithAuth).mockResolvedValue({ ...resultado, achados: [
+      resultado.achados[0], { ...resultado.achados[0], inicioEm: '2027-01-17T01:30:00Z' },
+    ] })
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(/09\/01\/2027.*19:00/)).toBeInTheDocument()
+    expect(screen.getByText(/16\/01\/2027.*22:30/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
+  })
   it('rejeita extensão inválida sem consultar API', async () => {
     render(<ImportacaoAgenda2027 />)
     selecionar('agenda.csv')

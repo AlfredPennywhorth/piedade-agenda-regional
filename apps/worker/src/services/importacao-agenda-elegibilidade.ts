@@ -1,4 +1,4 @@
-import { and, eq, or, inArray, sql } from 'drizzle-orm'
+import { and, eq, or, inArray, sql, isNull } from 'drizzle-orm'
 import { membros, funcoes, vinculosFuncionais as v, casas, setores, administracoes, regionais, gruposTrabalho } from '../db/schema'
 
 type EscopoEvento = {
@@ -30,7 +30,7 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
   if (evento.casaId) {
     const ativas = db.select({ id: casas.id }).from(casas).where(eq(casas.ativo, true))
     conditions.push(eq(v.casaId, evento.casaId))
-    conditions.push(or(sql`${funcoes.codigo} != 'DCO'`, and(eq(v.casaId, membros.casaId), inArray(v.casaId, ativas)))!)
+    conditions.push(or(isNull(funcoes.codigo), sql`${funcoes.codigo} != 'DCO'`, and(eq(v.casaId, membros.casaId), inArray(v.casaId, ativas)))!)
   } else if (evento.setorId) {
     const elegiveis = db.select({ id: casas.id }).from(casas).innerJoin(setores, eq(setores.id, casas.setorId))
       .where(and(eq(casas.ativo, true), eq(setores.ativo, true),

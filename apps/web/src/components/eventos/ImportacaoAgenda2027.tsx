@@ -12,6 +12,7 @@ type Previa = {
   achados: Achado[]
   confirmacaoDisponivel: false
 }
+const formatoConflito = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const rotulos: Record<Achado['tipo'], string> = {
   DUPLICIDADE: 'Possível duplicidade',
   OCUPACAO_LOCAL: 'Ocupação do local',
@@ -111,7 +112,7 @@ export function ImportacaoAgenda2027() {
         <h4 className="font-semibold">Alertas de conflitos ({previa.achados.length})</h4>
         <ul className="max-h-80 overflow-auto break-words text-sm space-y-2" tabIndex={0} aria-label="Alertas de conflitos">
           {previa.achados.map((item, i) => <li key={i}>
-            Linha {item.linha} — {rotulos[item.tipo]} — {item.outraLinha === null ? 'Compromisso existente' : 'Linha ' + item.outraLinha}
+            Linha {item.linha} — {rotulos[item.tipo]} — {item.outraLinha === null ? 'Compromisso existente' : 'Linha ' + item.outraLinha} — {formatoConflito.format(new Date(item.inicioEm))}
           </li>)}
         </ul>
         <p className="text-sm text-amber-900">A análise considera compromissos visíveis e público parcialmente conhecido. Ausência de alertas não comprova ausência de conflitos.</p>

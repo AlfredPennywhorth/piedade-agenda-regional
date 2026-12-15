@@ -22,7 +22,8 @@ importacaoAgendaRouter.post('/previa', bodyLimit({
   if (estrutural.erros.length) return c.json({ erros: estrutural.erros, confirmacaoDisponivel: false }, 400)
   const tipos = ['REGIONAL', 'ADMINISTRACAO', 'SETOR', 'CASA', 'GRUPO_TRABALHO'] as const
   const pedidos = estrutural.registros.flatMap(r => {
-    const tipo = tipos.find(t => t === r.campos['Escopo tipo'])
+    const escopo = r.campos['Escopo tipo']
+    const tipo = typeof escopo === 'string' ? tipos.find(t => t === escopo.trim()) : undefined
     const valor = r.campos['Escopo nome / caminho']
     return tipo && typeof valor === 'string' ? [{ tipo, valor }] : []
   })

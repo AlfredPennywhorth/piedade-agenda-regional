@@ -42,7 +42,11 @@ export async function carregarCompromissosImportacao(db: any, contexto: Contexto
       .limit(100001 - total).all() as {eventoId:string;membroId:string}[]
     total += destinatarios.length
     if (total > 100000) throw new Error('Limite de destinatários existentes excedido')
-    for (const item of destinatarios) publicos.get(item.eventoId)?.add(item.membroId)
+    for (const item of destinatarios) {
+      const publico = publicos.get(item.eventoId) ?? new Set<string>()
+      publico.add(item.membroId)
+      publicos.set(item.eventoId, publico)
+    }
   }
   return rows.map(r => ({
     membrosIds: publicos.has(r.id) ? [...publicos.get(r.id)!] : undefined,

@@ -17,12 +17,12 @@ beforeAll(() => {
     INSERT INTO setores (id,administracao_id,nome) VALUES ('s','a','Setor'),('s2','a2','Outro');
     INSERT INTO pontos_atendimento (id,setor_id,nome) VALUES ('p','s','PA'),('p2','s','PA 2');
     INSERT INTO casas (id,setor_id,nome,ponto_atendimento_id) VALUES ('c','s','Casa','p'),('c2','s','Casa 2','p2'),('c3','s2','Outra',NULL);
-    INSERT INTO membros (id,nome,casa_id,ativo) VALUES ('m','Um','c',1),('m2','Dois','c2',1),('m3','Três','c3',1),('m4','Quatro','c',0);
+    INSERT INTO membros (id,nome,casa_id,ativo) VALUES ('m','Um','c',1),('m2','Dois','c2',1),('m3','Três','c3',1),('m4','Quatro','c',0),('m5','Cinco','c2',1);
     INSERT INTO grupos_trabalho (id,nome,regional_id) VALUES ('g','GT','r');
     INSERT INTO funcoes (id,nome,codigo) VALUES ('f','Função','F');
     INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,setor_id) VALUES ('v1','m','f','s'),('v2','m2','f','s'),('v4','m4','f','s');
 
-    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,regional_id) VALUES ('vr','m','f','r'),('vr2','m3','f','r2');
+    INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,regional_id) VALUES ('vr','m','f','r'),('vr2','m3','f','r2'),('vr5','m5','f','r');
     INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,grupo_trabalho_id) VALUES ('vg','m','f','g'),('vg2','m2','f','g');
   `)
   dcoId = (sqlite.prepare("SELECT id FROM funcoes WHERE codigo = 'DCO'").get() as {id:string}).id
@@ -40,7 +40,20 @@ describe('projeção institucional de destinatários', () => {
     expect(await projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'p'},[dcoId])).toEqual(['m'])
   })
   it('GT inclui função externa do escopo institucional e deduplica vínculos', async () => {
-    expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2'])
+    expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2','m5'])
+  })
+  it('inclui função comum sem código em Casa distinta e exclui DCO fora da própria Casa', async () => {
+    sqlite.prepare("INSERT INTO funcoes (id,nome,codigo) VALUES ('sem-codigo','Comum',NULL)").run()
+    const inserir = sqlite.prepare('INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,casa_id) VALUES (?,?,?,?)')
+    try {
+      inserir.run('comum-casa','m2','sem-codigo','c')
+      inserir.run('dco-fora','m2',dcoId,'c')
+      expect(await projetarDestinatariosImportacao(db,{casaId:'c'},['sem-codigo'])).toEqual(['m2'])
+      expect(await projetarDestinatariosImportacao(db,{casaId:'c'},[dcoId])).toEqual(['m'])
+    } finally {
+      sqlite.prepare("DELETE FROM vinculos_funcionais WHERE id IN ('comum-casa','dco-fora')").run()
+      sqlite.prepare("DELETE FROM funcoes WHERE id='sem-codigo'").run()
+    }
   })
   it('nega convocação externa por funções', async () => {
     await expect(projetarDestinatariosImportacao(db,{abrangencia:'NACIONAL'},['f'])).rejects.toThrow(/externa/)
