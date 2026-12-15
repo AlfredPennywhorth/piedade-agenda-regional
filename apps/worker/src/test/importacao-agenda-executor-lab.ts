@@ -43,12 +43,13 @@ export async function executarImportacaoLaboratorio(db: any, registros: Registro
   try {
   await executeAtomic(db, qdb => {
     const queries: any[] = []
+    const comando = (statement: ReturnType<typeof sql>) => typeof qdb.labPrepare === 'function' ? qdb.labPrepare(statement) : { run: () => qdb.run(statement) }
     // Conferir antes das próprias escritas, dentro da mesma transação SQLite.
     if (controle) {
-      queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`) })
-      queries.push({ run: () => qdb.run(sql`DELETE FROM lab_importacao_guardas`) })
+      queries.push(comando(sql`INSERT INTO lab_importacao_guardas(ok) VALUES (CASE WHEN EXISTS (SELECT 1 FROM lab_importacao_estado WHERE id=1 AND versao=${controle.versao}) THEN 1 ELSE 0 END)`))
+      queries.push(comando(sql`DELETE FROM lab_importacao_guardas`))
     }
-    if (controle) queries.push({ run: () => qdb.run(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`) })
+    if (controle) queries.push(comando(sql`INSERT INTO lab_importacao_recibos(namespace,lote,digest,resultado) VALUES (${controle.namespace},${controle.lote},${controle.digest},${JSON.stringify(recibo)})`))
     for (const { chave, ...serie } of plano.series) {
       const id = idsSeries.get(chave)!
       queries.push(qdb.insert(seriesRecorrencia).values({ ...serie, id }))
