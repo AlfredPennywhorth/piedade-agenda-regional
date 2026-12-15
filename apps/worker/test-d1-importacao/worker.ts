@@ -1,8 +1,16 @@
 // Worker exclusivo de laboratório local; não importar no aplicativo.
 import { TABELAS_VERSIONAMENTO_LAB, OPERACOES_VERSIONAMENTO_LAB, instalarVersionamentoLaboratorio } from '../src/test/importacao-agenda-versionamento-lab'
+import { ensaioInstitucional } from './institucional'
 interface Env { DB: D1Database }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === 'POST' && new URL(request.url).pathname === '/ensaio-institucional') {
+      try {
+        const ddl = await request.json<string[]>()
+        if (!Array.isArray(ddl) || !ddl.length || ddl.length > 1000 || ddl.some(s=>typeof s !== 'string')) throw new Error('Schema de laboratório inválido')
+        return Response.json(await ensaioInstitucional(env.DB, ddl))
+      } catch(e) { return Response.json({ok:false,erro:e instanceof Error?e.message:'Falha institucional'},{status:500}) }
+    }
     if (request.method !== 'POST' || new URL(request.url).pathname !== '/ensaio') return new Response('Not found', { status: 404 })
     const db = env.DB
     const assert = (ok: boolean, label: string) => { if (!ok) throw new Error(label) }
