@@ -41,6 +41,7 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
     const p = g.regionalId ? ativos.get(chave('REGIONAL', g.regionalId)) : g.administracaoId ? ativos.get(chave('ADMINISTRACAO', g.administracaoId)) : g.setorId ? ativos.get(chave('SETOR', g.setorId)) : undefined
     if (p) incluir('GRUPO_TRABALHO', g, p)
   }
+  const avaliados = new Set<string>()
   const permitidos = new Set<string>()
   const delegaveis = new Set<string>()
   const normalizar = (v: string) => v.normalize('NFC').trim().toLocaleLowerCase('pt-BR')
@@ -49,7 +50,9 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
     if (matches.length !== 1) continue
     const r = matches[0]
     const k = chave(r.tipo, r.id)
-    if (!permitidos.has(k) && visivel(pedido.tipo, r.id) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id)) {
+    if (avaliados.has(k)) continue
+    avaliados.add(k)
+    if (visivel(pedido.tipo, r.id) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id)) {
       permitidos.add(k)
       if (podeDelegarOrganizadorSerie(contexto) && await podeGerenciarAgendaNoEscopo(db, membroId, pedido.tipo, r.id, false)) delegaveis.add(k)
     }

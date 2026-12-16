@@ -71,6 +71,29 @@ describe('projeção institucional de destinatários', () => {
   it('GT inclui função externa do escopo institucional e deduplica vínculos', async () => {
     expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2','m5'])
   })
+  it.each(['transferência','inativação'])('rejeita GT alterado entre leituras: %s', async mudanca => {
+    let mudou = false
+    const concorrente = drizzle(sqlite,{schema,logger:{logQuery(query) {
+      if (!mudou && query.includes('"vinculos_funcionais"')) {
+        mudou = true
+        if (mudanca === 'transferência') sqlite.prepare("UPDATE grupos_trabalho SET regional_id='r2' WHERE id='g'").run()
+        else sqlite.prepare("UPDATE grupos_trabalho SET ativo=0 WHERE id='g'").run()
+      }
+    }}})
+    try {
+      await expect(projetarDestinatariosImportacao(concorrente,{grupoTrabalhoId:'g'},['f'])).rejects.toThrow(/Grupo de Trabalho indisponível/)
+      expect(mudou).toBe(true)
+      if (mudanca === 'transferência') {
+        expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f'])).sort()).toEqual(['m','m2','m3'])
+      } else {
+        await expect(projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f'])).rejects.toThrow(/Grupo de Trabalho indisponível/)
+      }
+    } finally { sqlite.prepare("UPDATE grupos_trabalho SET regional_id='r',ativo=1 WHERE id='g'").run() }
+    sqlite.exec("INSERT INTO funcoes (id,nome) VALUES ('f-gt-vazia','Vazia GT')")
+    try {
+      expect(await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f-gt-vazia'])).toEqual([])
+    } finally { sqlite.exec("DELETE FROM funcoes WHERE id='f-gt-vazia'") }
+  })
   it('inclui função comum sem código em Casa distinta e exclui DCO fora da própria Casa', async () => {
     sqlite.prepare("INSERT INTO funcoes (id,nome,codigo) VALUES ('sem-codigo','Comum',NULL)").run()
     const inserir = sqlite.prepare('INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,casa_id) VALUES (?,?,?,?)')

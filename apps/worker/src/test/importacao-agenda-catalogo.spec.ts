@@ -12,6 +12,7 @@ import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos
 import { importacaoAgendaRouter } from '../routes/importacao-agenda'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
 import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
+import * as permissoes from '../security/permissoes'
 import { carregarContextoPermissoes } from '../security/permissoes'
 import type { Variables } from '../middleware/auth'
 
@@ -52,6 +53,19 @@ describe('catálogo institucional de importação', () => {
     expect(ctx.podeCriar('SETOR',id(6),'TERRITORIAL')).toBe(false)
     expect(ctx.catalogo.some(r => r.id === id(10))).toBe(false)
     expect(ctx.podeUsarReferencia(ctx.catalogo.find(r => r.id === id(9))!)).toBe(false)
+  })
+  it('avalia uma única vez o escopo visível negado, mesmo com 1000 pedidos e aliases', async () => {
+    const sessao = await criarSessaoAutenticadaTeste(sqlite, 'importacao-negativa-repetida')
+    sqlite.prepare('DELETE FROM acessos_conta WHERE conta_acesso_id = ?').run(sessao.contaId)
+    const setor = sqlite.prepare('SELECT s.id,s.nome FROM membros m JOIN casas c ON c.id=m.casa_id JOIN setores s ON s.id=c.setor_id WHERE m.id=?').get(sessao.membroId) as {id:string;nome:string}
+    const spy = vi.spyOn(permissoes,'podeGerenciarAgendaNoEscopo')
+    try {
+      const pedidos = Array.from({length:1000},(_,i)=>({tipo:'SETOR' as const,valor:i%2?setor.id:setor.nome}))
+      const ctx = await carregarCatalogoImportacao(db,sessao.membroId,pedidos)
+      expect(ctx.podeCriar('SETOR',setor.id,'TERRITORIAL')).toBe(false)
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(spy).toHaveBeenCalledWith(db,sessao.membroId,'SETOR',setor.id)
+    } finally { spy.mockRestore() }
   })
   it('autoriza local legado e seu espaço apenas com escopo territorial gerido', async () => {
     const legado=id(70), sala=id(71), particular=id(72), incompleto=id(73), inativo=id(74), salaParticular=id(75)

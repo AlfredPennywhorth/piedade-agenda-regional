@@ -36,6 +36,7 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
     const casasPa = db.select({ id: casas.id }).from(casas).where(and(eq(casas.ativo, true), eq(casas.pontoAtendimentoId, evento.pontoAtendimentoId)))
     conditions.push(inArray(membros.casaId, casasPa))
   }
+  let gtValido = sql<number>`1`
   const dco = and(eq(funcoes.codigo, 'DCO'), eq(v.casaId, membros.casaId))
   if (evento.casaId) {
     const ativas = db.select({ id: casas.id }).from(casas).where(eq(casas.ativo, true))
@@ -60,6 +61,11 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
     const grupo = await db.select({ regionalId: gruposTrabalho.regionalId, administracaoId: gruposTrabalho.administracaoId, setorId: gruposTrabalho.setorId })
       .from(gruposTrabalho).where(and(eq(gruposTrabalho.id, evento.grupoTrabalhoId), eq(gruposTrabalho.ativo, true))).get()
     if (!grupo) throw new ErroProjecaoImportacao('Grupo de Trabalho indisponível')
+    // A seleção não pode usar a associação antiga após uma alteração concorrente.
+    // IS compara também associações nulas; a guarda integra o mesmo statement do público.
+    gtValido = sql<number>`exists (select 1 from ${gruposTrabalho} where ${gruposTrabalho.id} = ${evento.grupoTrabalhoId}
+      and ${gruposTrabalho.ativo} = 1 and ${gruposTrabalho.regionalId} is ${grupo.regionalId}
+      and ${gruposTrabalho.administracaoId} is ${grupo.administracaoId} and ${gruposTrabalho.setorId} is ${grupo.setorId})`
     conditions.push(or(eq(v.grupoTrabalhoId, evento.grupoTrabalhoId),
       grupo.regionalId ? eq(v.regionalId, grupo.regionalId) : undefined,
       grupo.administracaoId ? eq(v.administracaoId, grupo.administracaoId) : undefined,
@@ -74,10 +80,11 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
   const paValido = evento.pontoAtendimentoId && evento.setorId
     ? sql<number>`exists (select 1 from ${pontosAtendimento} where ${pontosAtendimento.id} = ${evento.pontoAtendimentoId} and ${pontosAtendimento.ativo} = 1 and ${pontosAtendimento.setorId} = ${evento.setorId})`
     : sql<number>`1`
-  const rows = await db.select({ total: ativas.total, paValido, membroId: candidatos.membroId }).from(ativas)
-    .leftJoin(candidatos, sql`${ativas.total} = ${ids.length}`).all() as { total: number; paValido: number; membroId: string | null }[]
+  const rows = await db.select({ total: ativas.total, paValido, gtValido, membroId: candidatos.membroId }).from(ativas)
+    .leftJoin(candidatos, sql`${ativas.total} = ${ids.length}`).all() as { total: number; paValido: number; gtValido: number; membroId: string | null }[]
   if (rows[0]?.total !== ids.length) throw new ErroProjecaoImportacao('Função convocada indisponível')
   if (rows[0]?.paValido !== 1) throw new PaIndisponivelImportacao()
+  if (rows[0]?.gtValido !== 1) throw new ErroProjecaoImportacao('Grupo de Trabalho indisponível ou alterado; analise novamente')
   if (rows.length > 10000) throw new ErroProjecaoImportacao('Limite de destinatários excedido')
   return rows.flatMap(r => r.membroId === null ? [] : [r.membroId])
 }
