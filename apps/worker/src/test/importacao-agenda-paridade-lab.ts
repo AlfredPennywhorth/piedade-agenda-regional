@@ -7,6 +7,9 @@ import { convocacoesRouter } from '../routes/convocacoes'
 import type { Variables } from '../middleware/auth'
 import { hashToken } from '../security/tokens'
 import { projetarDestinatariosImportacao } from '../services/importacao-agenda-elegibilidade'
+import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
+import { carregarContextoPermissoes } from '../security/permissoes'
 
 export async function ensaiarParidadeInstitucional(db: any) {
   const id = () => crypto.randomUUID()
@@ -102,5 +105,32 @@ export async function ensaiarParidadeInstitucional(db: any) {
   try {await projetarDestinatariosImportacao(db,escopo,[f,fInativa])} catch(e) {recusada=String(e).includes('Função convocada indisponível')}
   assert(recusada && (await publicar(cid)).status===400 && (await materializados(cid)).length===0,'função inativa: rejeição integral')
   casos.push('função-inativa-rejeitada')
+  // Ensaio adicional executado em ambos os drivers reais, sem alterar a lista de paridades.
+  const legado=id(), sala=id()
+  await db.insert(s.locais).values({id:legado,nome:'Local legado fictício',endereco:'Rua teste',numero:'1',cidade:'São Paulo',uf:'SP'}).run()
+  await db.insert(s.espacosLocal).values({id:sala,localId:legado,nome:'Sala legado fictícia'}).run()
+  const catalogo=await carregarCatalogoImportacao(db,ator,[{tipo:'REGIONAL',valor:regional}])
+  for (const identificador of [legado,sala]) {
+    const ref=catalogo.catalogo.find(r=>r.id===identificador)
+    assert(!!ref && catalogo.podeUsarReferencia(ref),'referência compartilhada autorizada')
+  }
+  const contexto=await carregarContextoPermissoes(db,ator)
+  const eventosSnapshot: string[]=[]
+  for (const status of ['PUBLICADA','PUBLICADA','CANCELADA','RASCUNHO','PUBLICADA'] as const) {
+    const eventoId=id(), convocacaoId=id()
+    const pos=eventosSnapshot.length
+    eventosSnapshot.push(eventoId)
+    await db.insert(s.eventos).values({id:eventoId,titulo:'Snapshot fictício',modalidade:'ONLINE',
+      inicioEm:'2027-06-01T12:00:00.000Z',fimEm:'2027-06-01T13:00:00.000Z',regionalId:regional}).run()
+    await db.insert(s.convocacoes).values({id:convocacaoId,eventoId,status}).run()
+    if(pos===0||pos===2||pos===4) await db.insert(s.convocacaoDestinatarios).values({id:id(),convocacaoId,membroId:pos===4?inativo:comum}).run()
+  }
+  const existentes=await carregarCompromissosImportacao(db,contexto)
+  const publicados=eventosSnapshot.map(eventoId=>existentes.find(e=>e.chave===eventoId))
+  assert(publicados.every(Boolean),'todos os compromissos institucionais visíveis')
+  const publicos=publicados.map(e=>e?.membrosIds)
+  assert(JSON.stringify(publicos[0])===JSON.stringify([comum]),'snapshot publicado com destinatário ativo')
+  assert(JSON.stringify(publicos[1])==='[]' && JSON.stringify(publicos[4])==='[]','snapshot publicado vazio ou destinatário inativo')
+  assert(publicos[2]===undefined && publicos[3]===undefined,'snapshot cancelado ou rascunho desconhecido')
   return casos
 }

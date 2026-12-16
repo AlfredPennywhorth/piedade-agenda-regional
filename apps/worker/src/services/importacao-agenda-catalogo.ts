@@ -63,7 +63,10 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
   const referencias = new Set<string>()
   for (const l of ls) {
     catalogo.push({ id: l.id, nome: l.nome, tipo: 'LOCAL', ativo: true })
-    if (l.escopoTipo && l.escopoId && ativos.has(chave(l.escopoTipo, l.escopoId)) && visivel(l.escopoTipo as Escopo, l.escopoId)) referencias.add(chave('LOCAL', l.id))
+    // Legado compartilhado somente se há um escopo territorial solicitado e autorizado.
+    // Escopo incompleto não é tratado como legado; particulares já foram excluídos.
+    const legado = l.escopoTipo === null && l.escopoId === null && permitidos.size > 0
+    if (legado || (l.escopoTipo && l.escopoId && ativos.has(chave(l.escopoTipo, l.escopoId)) && visivel(l.escopoTipo as Escopo, l.escopoId))) referencias.add(chave('LOCAL', l.id))
   }
   for (const e of es) {
     catalogo.push({ id: e.id, nome: e.nome, paiId: e.localId, tipo: 'ESPACO', ativo: true })

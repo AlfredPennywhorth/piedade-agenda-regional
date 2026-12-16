@@ -1,4 +1,4 @@
-import { and, eq, sql, inArray } from 'drizzle-orm'
+import { and, eq, sql, inArray, exists } from 'drizzle-orm'
 import { eventos as e, convocacoes as c, convocacaoDestinatarios as d, membros as m } from '../db/schema'
 import { condicaoEventosVisiveis } from '../security/eventos'
 import type { ContextoPermissoes } from '../security/permissoes'
@@ -33,18 +33,20 @@ export async function carregarCompromissosImportacao(db: any, contexto: Contexto
   let total = 0
   for (let i = 0; i < rows.length; i += 80) {
     const ids = rows.slice(i, i + 80).map(r => r.id)
-    const convocadas = await db.select({ eventoId: c.eventoId }).from(c)
-      .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true))).all() as {eventoId:string}[]
-    for (const item of convocadas) publicos.set(item.eventoId, new Set())
+    // Um único statement por lote: publicação e público ativo no mesmo snapshot.
+    // O filtro do membro fica no JOIN para conservar o marcador de público vazio.
+    const membroAtivo = db.select({ id: m.id }).from(m).where(and(eq(m.id, d.membroId), eq(m.ativo, true)))
     const destinatarios = await db.select({ eventoId: c.eventoId, membroId: d.membroId }).from(c)
-      .innerJoin(d, eq(d.convocacaoId, c.id)).innerJoin(m, eq(m.id, d.membroId))
-      .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true), eq(m.ativo, true)))
-      .limit(100001 - total).all() as {eventoId:string;membroId:string}[]
-    total += destinatarios.length
-    if (total > 100000) throw new Error('Limite de destinatários existentes excedido')
+      .leftJoin(d, and(eq(d.convocacaoId, c.id), exists(membroAtivo)))
+      .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true)))
+      // Convocação única por evento: até ids.length marcadores nulos adicionais.
+      .limit(100001 - total + ids.length).all() as {eventoId:string;membroId:string|null}[]
     for (const item of destinatarios) {
       const publico = publicos.get(item.eventoId) ?? new Set<string>()
-      publico.add(item.membroId)
+      if (item.membroId !== null) {
+        if (++total > 100000) throw new Error('Limite de destinatários existentes excedido')
+        publico.add(item.membroId)
+      }
       publicos.set(item.eventoId, publico)
     }
   }

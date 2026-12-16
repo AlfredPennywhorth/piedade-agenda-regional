@@ -52,6 +52,37 @@ describe('catálogo institucional de importação', () => {
     expect(ctx.catalogo.some(r => r.id === id(10))).toBe(false)
     expect(ctx.podeUsarReferencia(ctx.catalogo.find(r => r.id === id(9))!)).toBe(false)
   })
+  it('autoriza local legado e seu espaço apenas com escopo territorial gerido', async () => {
+    const legado=id(70), sala=id(71), particular=id(72), incompleto=id(73), inativo=id(74), salaParticular=id(75)
+    const inserir=sqlite.prepare("INSERT INTO locais (id,nome,escopo_tipo,escopo_id,proprietario_membro_id,ativo,endereco,numero,cidade,uf) VALUES (?,?,?,?,?,?,'Rua Teste','1','São Paulo','SP')")
+    try {
+      inserir.run(legado,'Local legado',null,null,null,1)
+      inserir.run(particular,'Legado particular',null,null,membroId,1)
+      inserir.run(incompleto,'Escopo incompleto','SETOR',null,null,1)
+      inserir.run(inativo,'Legado inativo',null,null,null,0)
+      sqlite.prepare('INSERT INTO espacos_local (id,local_id,nome,proprietario_membro_id) VALUES (?,?,?,?),(?,?,?,?)').run(sala,legado,'Sala legado',null,salaParticular,legado,'Sala particular',membroId)
+      const ctx=await carregarCatalogoImportacao(db,membroId,[{tipo:'SETOR',valor:'Setor 3'}])
+      const permitido=(identificador:string)=>ctx.catalogo.some(r=>r.id===identificador && ctx.podeUsarReferencia(r))
+      expect(permitido(legado)).toBe(true)
+      expect(permitido(sala)).toBe(true)
+      for (const n of [id(9),particular,incompleto,inativo,salaParticular]) expect(permitido(n)).toBe(false)
+      const semEscopo=await carregarCatalogoImportacao(db,membroId,[{tipo:'SETOR',valor:'Setor 6'}])
+      expect(semEscopo.podeUsarReferencia(semEscopo.catalogo.find(r=>r.id===legado)!)).toBe(false)
+      const payload=entrada('Setor 3','Local legado')
+      payload.linhas[0][11]='Sala legado'
+      const enviar=()=>app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))
+      const autorizado=await enviar()
+      expect(autorizado.status).toBe(200)
+      expect(await autorizado.json()).toMatchObject({erros:[],totalOcorrencias:1,confirmacaoDisponivel:false})
+      payload.linhas[0][9]='Setor 6'
+      const negado=await enviar()
+      expect(negado.status).toBe(200)
+      expect(await negado.json()).toMatchObject({linhasValidas:[],totalOcorrencias:0,confirmacaoDisponivel:false})
+    } finally {
+      sqlite.prepare('DELETE FROM espacos_local WHERE id IN (?,?)').run(sala,salaParticular)
+      sqlite.prepare('DELETE FROM locais WHERE id IN (?,?,?,?)').run(legado,particular,incompleto,inativo)
+    }
+  })
   it('nega prévia sem autenticação', async () => {
     const res = await app.request('/importacao/previa',{method:'POST',body:JSON.stringify(entrada())})
     expect(res.status).toBe(401)
@@ -155,36 +186,50 @@ describe('catálogo institucional de importação', () => {
     }
   })
 
-  it('preserva destinatários de publicação entre consultas e distingue público vazio de desconhecido', async () => {
+  it('lê publicação e destinatários no mesmo snapshot durante publicação e cancelamento', async () => {
     const inserir = sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id,criador_membro_id) VALUES (?,?,'PRESENCIAL','2027-01-09T22:00:00.000Z','2027-01-10T00:00:00.000Z',?,?,?)")
     try {
-      for (const n of [50,51,52,53]) inserir.run(id(n),'Evento teste '+n,id(3),id(8),membroId)
+      for (const n of [50,51,52,53,59,63]) inserir.run(id(n),'Evento teste '+n,id(3),id(8),membroId)
       const convocar = sqlite.prepare('INSERT INTO convocacoes (id,evento_id,status) VALUES (?,?,?)')
       convocar.run(id(54),id(50),'PUBLICADA')
       convocar.run(id(55),id(51),'RASCUNHO')
       convocar.run(id(56),id(52),'PUBLICADA')
+      convocar.run(id(64),id(59),'PUBLICADA')
+      convocar.run(id(65),id(63),'PUBLICADA')
+      sqlite.prepare("INSERT INTO membros (id,nome,casa_id,ativo) SELECT ?,'Inativo',casa_id,0 FROM membros WHERE id=?").run(id(66),membroId)
       const destinatario = sqlite.prepare('INSERT INTO convocacao_destinatarios (id,convocacao_id,membro_id) VALUES (?,?,?)')
       destinatario.run(id(57),id(54),membroId)
+      destinatario.run(id(67),id(64),membroId)
+      destinatario.run(id(68),id(65),id(66))
       const contexto = await carregarContextoPermissoes(db,membroId)
-      let publicou = false
+      let consultasPublico = 0
+      let mudou = false
       const concorrente = drizzle(sqlite,{schema,logger:{logQuery(query) {
-        if (!publicou && query.includes('inner join "convocacao_destinatarios"')) {
-          sqlite.prepare("UPDATE convocacoes SET status='PUBLICADA' WHERE id=?").run(id(55))
-          destinatario.run(id(58),id(55),membroId)
-          publicou = true
+        if (query.includes('from "convocacoes"')) consultasPublico++
+        if (!mudou && query.includes('from "convocacoes"') && query.includes('"convocacao_destinatarios"')) {
+          sqlite.transaction(() => {
+            sqlite.prepare("UPDATE convocacoes SET status='PUBLICADA' WHERE id=?").run(id(55))
+            destinatario.run(id(58),id(55),membroId)
+            sqlite.prepare("UPDATE convocacoes SET status='CANCELADA' WHERE id=?").run(id(54))
+          })()
+          mudou = true
         }
       }}})
       const ocorrencias = await carregarCompromissosImportacao(concorrente,contexto)
       const publico = (n:number) => ocorrencias.find(o=>o.chave===id(n))?.membrosIds
-      expect(publicou).toBe(true)
-      expect(publico(50)).toEqual([membroId])
-      expect(publico(51)).toEqual(publico(50))
+      expect(mudou).toBe(true)
+      expect(consultasPublico).toBe(1)
+      expect(publico(50)).toBeUndefined()
+      expect(publico(51)).toEqual([membroId])
+      expect(publico(59)).toEqual(publico(51))
       expect(publico(52)).toEqual([])
+      expect(publico(63)).toEqual([]) // publicada com destinatário inativo
       expect(publico(53)).toBeUndefined()
     } finally {
-      sqlite.prepare('DELETE FROM convocacao_destinatarios WHERE id IN (?,?)').run(id(57),id(58))
-      sqlite.prepare('DELETE FROM convocacoes WHERE id IN (?,?,?)').run(id(54),id(55),id(56))
-      sqlite.prepare('DELETE FROM eventos WHERE id IN (?,?,?,?)').run(id(50),id(51),id(52),id(53))
+      sqlite.prepare('DELETE FROM convocacao_destinatarios WHERE id IN (?,?,?,?)').run(id(57),id(58),id(67),id(68))
+      sqlite.prepare('DELETE FROM convocacoes WHERE id IN (?,?,?,?,?)').run(id(54),id(55),id(56),id(64),id(65))
+      sqlite.prepare('DELETE FROM eventos WHERE id IN (?,?,?,?,?,?)').run(id(50),id(51),id(52),id(53),id(59),id(63))
+      sqlite.prepare('DELETE FROM membros WHERE id=?').run(id(66))
     }
   })
 

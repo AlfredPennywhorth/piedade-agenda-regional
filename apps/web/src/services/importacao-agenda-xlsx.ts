@@ -128,8 +128,14 @@ function readPart(p: Map<string, Uint8Array>, name: string, ns: string, root: st
   return xml(b, ns, root)
 }
 
+// ST_Xstring: uma passagem, sem reprocessar o sublinhado protegido por _x005F_.
+function decodificarTextoSpreadsheetML(value: string): string {
+  return value.replace(/_x([0-9a-fA-F]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+}
+
 function richText(e: Element): string {
-  const value = children(e, 't').map(t => t.textContent ?? '').concat(children(e, 'r').flatMap(r => children(r, 't').map(t => t.textContent ?? ''))).join('')
+  const texto = (t: Element) => decodificarTextoSpreadsheetML(t.textContent ?? '')
+  const value = children(e, 't').map(texto).concat(children(e, 'r').flatMap(r => children(r, 't').map(texto))).join('')
   if (value.length > 10000) fail('Célula excede 10000 caracteres')
   return value
 }
@@ -190,7 +196,8 @@ export function extrairCelulasAgenda2027Xlsx(data: Uint8Array) {
           if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(v) || !Number.isFinite(Number(v))) fail('Número inválido')
           value = Number(v)
         }
-      } else if (t === 'str' || t === 'd') value = v
+      } else if (t === 'str') value = decodificarTextoSpreadsheetML(v)
+      else if (t === 'd') value = v
       else if (v !== '') fail('Tipo de célula não suportado')
       if (typeof value === 'string' && value.length > 10000) fail('Célula excede limite de texto')
       if (n >= 4 && col >= width && value !== null && value !== '') fail('Colunas adicionais não permitidas')

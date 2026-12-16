@@ -20,6 +20,8 @@ export type ContextoResolucao = {
   podeCriar: (escopo: Escopo | null, id: string | null, abrangencia: string) => boolean
 }
 type Erro = { linha: number; campo: string; mensagem: string }
+const LIMITE_FUNCOES_POR_LINHA = 80 // mesmo teto da projeção de público
+const LIMITE_DIAGNOSTICOS_POR_LINHA = 10
 
 const camposEscopo = {
   REGIONAL: 'regionalId', ADMINISTRACAO: 'administracaoId', SETOR: 'setorId',
@@ -36,7 +38,15 @@ const texto = (r: Registro, campo: string) => {
 // revalidação server-side dos cadastros, permissões e conflitos na confirmação.
 export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) {
   const erros: Erro[] = []
-  const erro = (campo: string, mensagem: string) => erros.push({ linha: r.linha, campo, mensagem })
+  const erro = (campo: string, mensagem: string) => {
+    if (erros.length >= LIMITE_DIAGNOSTICOS_POR_LINHA) return
+    erros.push({ linha: r.linha, campo, mensagem: erros.length === LIMITE_DIAGNOSTICOS_POR_LINHA - 1
+      ? 'Limite de diagnósticos da linha atingido; corrija os erros e analise novamente' : mensagem })
+  }
+  if (r.funcoes.length > LIMITE_FUNCOES_POR_LINHA) {
+    erro('Funções convocadas', 'Limite de 80 funções por linha excedido')
+    return { registro: null, erros }
+  }
   function resolver(tipo: Tipo, valor: string, campo: string, paiId?: string) {
     if (!valor) return null
     const chave = normalizar(valor)
@@ -72,7 +82,16 @@ export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) 
   if (organizadorId && ctx.podeOrganizar && !ctx.podeOrganizar(organizadorId, escopo, escopoId, abrangencia)) {
     erro('Organizador', 'Referência indisponível ou não inequívoca; confira o código ou caminho autorizado')
   }
-  const funcaoIds = [...new Set(r.funcoes.map(f => resolver('FUNCAO', f, 'Funções convocadas')).filter((id): id is string => id !== null))]
+  const idsFuncoes = new Set<string>()
+  for (const f of r.funcoes) {
+    if (erros.length >= LIMITE_DIAGNOSTICOS_POR_LINHA - 1) {
+      erro('Funções convocadas', 'Limite de diagnósticos')
+      break
+    }
+    const id = resolver('FUNCAO', f, 'Funções convocadas')
+    if (id !== null) idsFuncoes.add(id)
+  }
+  const funcaoIds = [...idsFuncoes]
   if (erros.length) return { registro: null, erros }
   const base = {
     titulo: texto(r, 'Título'), descricao: texto(r, 'Descrição') || null,

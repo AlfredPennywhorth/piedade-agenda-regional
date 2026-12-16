@@ -76,6 +76,23 @@ describe('pré-validação da importação Agenda 2027', () => {
     linhas.push(['a'])
     expect(()=>validarEntradaPrevia({...payload,linhas})).toThrow(/Limite de texto/)
   })
+  it('rejeita linhas com milhares de referências dentro do orçamento de texto e preserva outra linha', () => {
+    const payload=entrada()
+    const excesso=Array.from({length:1000},(_,i)=>'F'+String(i).padStart(4,'0')).join(';')
+    const invalidas=Array.from({length:200},(_,i)=>{
+      const linha=[...payload.linhas[0]]
+      linha[13]=excesso; linha[28]='EXCESSO-'+i
+      return linha
+    })
+    payload.linhas.unshift(...invalidas)
+    expect(new TextEncoder().encode(JSON.stringify(payload)).length).toBeLessThan(2*1024*1024)
+    const r=prepararPreviaAgenda2027(payload,ctx,[])
+    expect(r.erros).toHaveLength(200)
+    expect(r.erros.every(e=>e.campo==='Funções convocadas' && e.mensagem.includes('80 funções'))).toBe(true)
+    expect(r.linhasValidas).toHaveLength(1)
+    expect(r.totalOcorrencias).toBe(1)
+    expect(r.confirmacaoDisponivel).toBe(false)
+  })
   it('limita texto agregado mesmo quando cada célula é válida', () => {
     expect(() => validarEntradaPrevia({ ...entrada(), linhas: Array.from({ length: 8 }, () => Array(29).fill('a'.repeat(10000))) })).toThrow(/Limite de texto/)
   })

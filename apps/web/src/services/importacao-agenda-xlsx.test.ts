@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { zipSync, strToU8 } from 'fflate'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
-import { ErroLeituraAgenda2027Xlsx, lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
+import { ErroLeituraAgenda2027Xlsx, extrairCelulasAgenda2027Xlsx, lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
 
 const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const rid = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -26,6 +26,21 @@ describe('leitor XLSX agenda 2027', () => {
     const r = lerAgenda2027Xlsx(workbook())
     expect(r.erros).toEqual([])
     expect(r.registros[0]).toMatchObject({ linha: 6, codigo: 'TESTE-01' })
+  })
+  it('decodifica ST_Xstring uma única vez em inline, rich, shared e str', () => {
+    const row = '<row r="5">' +
+      cell(0,5,'Texto normal') + cell(1,5,'Linha 1_x000D_\nLinha 2') +
+      cell(2,5,'Setor_x005F_x0041_') +
+      '<c r="D5" t="inlineStr"><is><r><t>_x0041_</t></r><r><t>_x005F_x0041_</t></r></is></c>' +
+      '<c r="E5" t="s"><v>0</v></c><c r="F5" t="str"><v>Código_x005F_x0041__x000D_\nFim</v></c></row>'
+    const shared = '<sst xmlns="' + ns + '"><si><t>Local_x005F_x0041_</t></si></sst>'
+    const res = extrairCelulasAgenda2027Xlsx(workbook(header + row, {'xl/sharedStrings.xml':shared}))
+    expect(res.linhas[0].slice(0,6)).toEqual(['Texto normal','Linha 1\r\nLinha 2','Setor_x0041_','A_x0041_','Local_x0041_','Código_x0041_\r\nFim'])
+  })
+  it('preserva código literal e texto decodificado na validação estrutural', () => {
+    const r = lerAgenda2027Xlsx(workbook(header + valid.replace('Setor A','Setor_x005F_x0041_').replace('TESTE-01','COD_x005F_x0041_')))
+    expect(r.erros).toEqual([])
+    expect(r.registros[0]).toMatchObject({codigo:'COD_x0041_',campos:{'Escopo nome / caminho':'Setor_x0041_'}})
   })
   it('rejeita cabeçalho incompatível', () => {
     expect(lerAgenda2027Xlsx(workbook(valid)).erros[0].campo).toBe('Cabeçalho')
