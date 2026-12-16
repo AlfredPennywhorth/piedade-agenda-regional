@@ -6,6 +6,8 @@ import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalo
 import { resolverRegistroAgenda2027 } from '../services/importacao-agenda-resolver'
 import { planejarPersistenciaAgenda2027 } from '../services/importacao-agenda-plano'
 import { digestIdentidadeImportacao } from '../services/importacao-agenda-identidade'
+import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
+import { carregarContextoPermissoes } from '../security/permissoes'
 import { executarRevalidadoLaboratorio } from './importacao-agenda-executor-lab'
 
 export async function ensaiarAutorizacaoRealLaboratorio(db: any, ator: string, setor: string, conta: string, acesso: string, snapshot: () => Promise<string>) {
@@ -16,12 +18,14 @@ export async function ensaiarAutorizacaoRealLaboratorio(db: any, ator: string, s
   const namespace = 'autorizacao/2027'
   await db.run(sql`INSERT INTO contas_acesso (id,membro_id,status) VALUES (${conta},${ator},'ATIVA')`)
   await db.run(sql`INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (${acesso},${conta},'GESTOR_AGENDA','SETOR',${setor})`)
+  let recarregarExistentes = false
   const carregar = async () => {
     // A rotina de permissões não substitui a validação da conta e do membro.
     const ativa = await db.get(sql`SELECT 1 AS ok FROM contas_acesso c JOIN membros m ON m.id=c.membro_id WHERE c.id=${conta} AND m.id=${ator} AND c.status='ATIVA' AND m.ativo=1`) as {ok:number} | undefined
     if (!ativa?.ok) throw new Error('CONTA_OU_MEMBRO_INATIVO')
     const resolucao = await carregarCatalogoImportacao(db,ator,[{tipo:'SETOR',valor:'Setor teste'}])
-    return {atorId:ator,namespace,resolucao,existentes:[],projetarPublico:async()=>[ator],coberturaIntegral:true}
+    const existentes = recarregarExistentes ? await carregarCompromissosImportacao(db,await carregarContextoPermissoes(db,ator)) : []
+    return {atorId:ator,namespace,resolucao,existentes,projetarPublico:async()=>[ator],coberturaIntegral:true}
   }
   const ctx = await carregar()
   const registro = resolverRegistroAgenda2027(validarLinhasAgenda2027(entrada.cabecalho,entrada.linhas).registros[0],ctx.resolucao).registro
@@ -60,6 +64,21 @@ export async function ensaiarAutorizacaoRealLaboratorio(db: any, ator: string, s
   await db.run(sql`UPDATE acessos_conta SET ativo=1 WHERE id=${acesso}`)
   const recibo = await executar()
   assert(recibo.eventos.length===1,'Autorização restaurada')
+  recarregarExistentes = true
+  const atual = await carregar()
+  assert(atual.existentes.some(e=>e.chave===recibo.eventos[0] && e.membrosIds===undefined),'Compromisso confirmado recarregado com público desconhecido')
+  const antesReplay = await snapshot()
+  assert(JSON.stringify(await executar())===JSON.stringify(recibo) && await snapshot()===antesReplay,'Recuperação do recibo original sem nova escrita')
+  let novoNegado = false
+  try { await executarRevalidadoLaboratorio(db,entrada,digest,'novo-lote',carregar) }
+  catch(e) { novoNegado = /PUBLICO_INCOMPLETO|CONFLITOS_PENDENTES/.test(String(e)) }
+  assert(novoNegado && await snapshot()===antesReplay,'Novo lote mantém verificação de conflitos')
+  let adulterado = false
+  try {
+    const outra = { ...entrada, linhas: [row.map((v,i)=>i===0?'Título alterado':v)] }
+    await executarRevalidadoLaboratorio(db,outra,digest,'auth',carregar)
+  } catch(e) { adulterado = String(e).includes('PREVIA_DESATUALIZADA') }
+  assert(adulterado && await snapshot()===antesReplay,'Recibo exige conteúdo original')
   await db.run(sql`UPDATE acessos_conta SET ativo=0 WHERE id=${acesso}`)
   await negar('REFERENCIA_OU_PERMISSAO_INVALIDA')
   await db.run(sql`UPDATE acessos_conta SET ativo=1 WHERE id=${acesso}`)

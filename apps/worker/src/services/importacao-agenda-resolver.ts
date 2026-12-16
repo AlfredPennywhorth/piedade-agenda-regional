@@ -29,6 +29,24 @@ const camposEscopo = {
 } as const
 
 const normalizar = (s: string) => s.normalize('NFC').trim().toLocaleLowerCase('pt-BR')
+// Preserva a ordem e todos os candidatos, inclusive homônimos e aliases.
+export function indexarCatalogoImportacao(catalogo: readonly ReferenciaImportacao[]) {
+  const indice = new Map<Tipo, Map<string, ReferenciaImportacao[]>>()
+  for (const ref of catalogo) {
+    let tipo = indice.get(ref.tipo)
+    if (!tipo) { tipo = new Map(); indice.set(ref.tipo, tipo) }
+    const chaves = new Set([ref.id, ref.nome, ref.codigo, ref.caminho]
+      .filter((v): v is string => typeof v === 'string').map(normalizar))
+    for (const chave of chaves) {
+      const candidatos = tipo.get(chave)
+      if (candidatos) candidatos.push(ref)
+      else tipo.set(chave, [ref])
+    }
+  }
+  return indice
+}
+type IndiceCatalogo = ReturnType<typeof indexarCatalogoImportacao>
+
 const texto = (r: Registro, campo: string) => {
   const v = r.campos[campo]
   return typeof v === 'string' ? v.trim() : ''
@@ -36,7 +54,7 @@ const texto = (r: Registro, campo: string) => {
 
 // Resolução pura, sem I/O. Não é uma autorização HTTP nem substitui a
 // revalidação server-side dos cadastros, permissões e conflitos na confirmação.
-export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) {
+export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao, indice?: IndiceCatalogo) {
   const erros: Erro[] = []
   const erro = (campo: string, mensagem: string) => {
     if (erros.length >= LIMITE_DIAGNOSTICOS_POR_LINHA) return
@@ -47,12 +65,12 @@ export function resolverRegistroAgenda2027(r: Registro, ctx: ContextoResolucao) 
     erro('Funções convocadas', 'Limite de 80 funções por linha excedido')
     return { registro: null, erros }
   }
+  const indiceAtual = indice ?? indexarCatalogoImportacao(ctx.catalogo)
   function resolver(tipo: Tipo, valor: string, campo: string, paiId?: string) {
     if (!valor) return null
     const chave = normalizar(valor)
-    const candidatos = ctx.catalogo.filter(ref =>
-      ref.tipo === tipo && ref.ativo && (paiId === undefined || ref.paiId === paiId) &&
-      [ref.id, ref.nome, ref.codigo, ref.caminho].some(v => typeof v === 'string' && normalizar(v) === chave)
+    const candidatos = (indiceAtual.get(tipo)?.get(chave) ?? []).filter(ref =>
+      ref.ativo && (paiId === undefined || ref.paiId === paiId)
     )
     const unicos = [...new Map(candidatos.map(ref => [ref.id, ref])).values()]
     if (unicos.length !== 1 || !ctx.podeUsarReferencia(unicos[0])) {

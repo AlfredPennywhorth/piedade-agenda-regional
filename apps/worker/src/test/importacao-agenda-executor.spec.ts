@@ -208,7 +208,7 @@ describe('Concorrência versionada e autorização institucional real', () => {
       expect(sqlite.prepare('SELECT count(*) n FROM eventos').get()).toEqual({n:4})
     } finally {sqlite.close()}
   })
-  it('relê permissões reais, nega revogações e protege inclusive o recibo', async () => {
+  it('relê permissões e compromissos reais, recupera recibo sem escrita e nega revogação e novo lote', async () => {
     const {sqlite,db} = ambiente()
     try {
       instalarVersionamentoLaboratorio(sqlite)

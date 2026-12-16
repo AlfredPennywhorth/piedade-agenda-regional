@@ -155,5 +155,17 @@ export async function ensaiarParidadeInstitucional(db: any) {
   }
   assert(mesmos(await projetarDestinatariosImportacao(db,{setorId:outroSetor,pontoAtendimentoId:paTransferido},[dco]),[membroTransferido]),'PA após transferência elegível no novo setor')
   assert((await projetarDestinatariosImportacao(db,{setorId:setor,pontoAtendimentoId:pa},[dco])).includes(dcoOutro),'exceção intersetorial permanece elegível')
+  // Mudança de catálogo entre a resolução e a projeção, nos dois ramos.
+  const catalogoFuncoes=await carregarCatalogoImportacao(db,ator,[{tipo:'SETOR',valor:setor}])
+  assert(catalogoFuncoes.catalogo.some(r=>r.id===semCodigo && r.ativo),'Função ativa no catálogo anterior')
+  for (const escopo of [{setorId:setor},{setorId:setor,pontoAtendimentoId:pa}]) {
+    assert((await projetarDestinatariosImportacao(db,escopo,[semCodigo])).length===0,'Função ativa sem destinatários mantém público vazio')
+    await db.update(s.funcoes).set({ativo:false}).where(eq(s.funcoes.id,semCodigo)).run()
+    let recusada=false
+    try { await projetarDestinatariosImportacao(db,escopo,[f,semCodigo]) }
+    catch(e) { recusada=String(e).includes('Função convocada indisponível') }
+    assert(recusada,'Não admite público parcial após inativação')
+    await db.update(s.funcoes).set({ativo:true}).where(eq(s.funcoes.id,semCodigo)).run()
+  }
   return casos
 }

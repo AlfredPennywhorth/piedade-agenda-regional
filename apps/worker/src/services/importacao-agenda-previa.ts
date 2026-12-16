@@ -1,5 +1,5 @@
 import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, excedeLimiteTextoAgenda2027, validarLinhasAgenda2027 } from '@piedade/shared'
-import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
+import { indexarCatalogoImportacao, resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
 import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, LimitePublicoImportacao, LimiteAnaliseImportacao, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 
 import { projetarDestinatariosImportacao, ErroProjecaoImportacao, PaIndisponivelImportacao } from './importacao-agenda-elegibilidade'
@@ -44,8 +44,9 @@ function resolverEntrada(entrada: unknown, contexto: ContextoResolucao) {
   const estrutural = validarLinhasAgenda2027(cabecalho, linhas)
   const erros = [...estrutural.erros]
   const resolvidos: Resolvido[] = []
+  const indice = indexarCatalogoImportacao(contexto.catalogo)
   for (const r of estrutural.registros) {
-    const resultado = resolverRegistroAgenda2027(r, contexto)
+    const resultado = resolverRegistroAgenda2027(r, contexto, indice)
     erros.push(...resultado.erros)
     if (resultado.registro) resolvidos.push(resultado.registro)
   }

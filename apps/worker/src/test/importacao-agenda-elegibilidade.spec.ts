@@ -50,6 +50,24 @@ describe('projeção institucional de destinatários', () => {
       await expect(projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'pa-vazio'},['f',dcoId])).rejects.toBeInstanceOf(PaIndisponivelImportacao)
     } finally { sqlite.exec("DELETE FROM pontos_atendimento WHERE id='pa-vazio'") }
   })
+  it.each([{setorId:'s'},{setorId:'s',pontoAtendimentoId:'p'}])('valida todas as funções no statement de público %o', async escopo => {
+    let mudou = false
+    const concorrente = drizzle(sqlite, { schema, logger: { logQuery(query) {
+      // A inativação ocorre imediatamente antes da seleção real, após eventual consulta preliminar.
+      if (!mudou && query.includes('"vinculos_funcionais"')) {
+        mudou = true
+        sqlite.prepare("UPDATE funcoes SET ativo=0 WHERE id='f'").run()
+      }
+    } } })
+    try {
+      await expect(projetarDestinatariosImportacao(concorrente,escopo,['f',dcoId])).rejects.toThrow('Função convocada indisponível')
+      expect(mudou).toBe(true)
+    } finally { sqlite.prepare("UPDATE funcoes SET ativo=1 WHERE id='f'").run() }
+    sqlite.exec("INSERT INTO funcoes (id,nome) VALUES ('f-vazia','Vazia')")
+    try {
+      expect(await projetarDestinatariosImportacao(db,escopo,['f-vazia'])).toEqual([])
+    } finally { sqlite.exec("DELETE FROM funcoes WHERE id='f-vazia'") }
+  })
   it('GT inclui função externa do escopo institucional e deduplica vínculos', async () => {
     expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2','m5'])
   })

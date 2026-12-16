@@ -26,10 +26,10 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
   if (ids.length > 80) throw new ErroProjecaoImportacao('Limite de funções por projeção excedido')
   const escopos = [evento.regionalId, evento.administracaoId, evento.setorId, evento.casaId, evento.grupoTrabalhoId].filter(Boolean)
   if (escopos.length !== 1) throw new ErroProjecaoImportacao('Escopo de convocação inválido')
-  // A publicação rejeita a seleção inteira se uma função foi removida/inativada.
-  const ativas = await db.select({ id: funcoes.id }).from(funcoes)
-    .where(and(inArray(funcoes.id, ids), eq(funcoes.ativo, true))).all()
-  if (ativas.length !== ids.length) throw new ErroProjecaoImportacao('Função convocada indisponível')
+  // Contagem de funções ativas no mesmo snapshot da seleção de público.
+  // JSON mantém a consulta abaixo do limite de parâmetros D1 (até 80 funções).
+  const ativas = db.select({ total: sql<number>`count(*)`.as('total') }).from(funcoes)
+    .where(and(sql`${funcoes.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`, eq(funcoes.ativo, true))).as('funcoes_ativas')
   const conditions = [eq(v.ativo, true), eq(membros.ativo, true), eq(funcoes.ativo, true), inArray(v.funcaoId, ids)]
   if (evento.pontoAtendimentoId) {
     if (!evento.setorId) throw new PaIndisponivelImportacao()
@@ -68,20 +68,16 @@ export async function projetarDestinatariosImportacao(db: any, evento: EscopoEve
   const consulta = db.select({ membroId: membros.id }).from(v)
     .innerJoin(membros, eq(membros.id, v.membroId)).innerJoin(funcoes, eq(funcoes.id, v.funcaoId))
     .where(and(...conditions)).groupBy(membros.id).limit(10001)
-  if (evento.pontoAtendimentoId && evento.setorId) {
-    // PA válido é a âncora do mesmo statement que seleciona todo o público
-    // (vínculos comuns e DCO). LEFT JOIN distingue PA inválido de público vazio.
-    // Conserva Casas intersetoriais vinculadas ao PA, sem exigir seu setor de residência.
-    const candidatos = consulta.as('candidatos_pa')
-    const rows = await db.select({ membroId: candidatos.membroId }).from(pontosAtendimento)
-      .leftJoin(candidatos, sql`1 = 1`)
-      .where(and(eq(pontosAtendimento.id, evento.pontoAtendimentoId),
-        eq(pontosAtendimento.ativo, true), eq(pontosAtendimento.setorId, evento.setorId))).all() as { membroId: string | null }[]
-    if (!rows.length) throw new PaIndisponivelImportacao()
-    if (rows.length > 10000) throw new ErroProjecaoImportacao('Limite de destinatários excedido')
-    return rows.flatMap(r => r.membroId === null ? [] : [r.membroId])
-  }
-  const rows = await consulta.all() as { membroId: string }[]
+  const candidatos = consulta.as('candidatos_publico')
+  // A âncora agregada sempre produz uma linha, inclusive sem destinatários.
+  // No PA, o marcador de validade também pertence ao mesmo statement.
+  const paValido = evento.pontoAtendimentoId && evento.setorId
+    ? sql<number>`exists (select 1 from ${pontosAtendimento} where ${pontosAtendimento.id} = ${evento.pontoAtendimentoId} and ${pontosAtendimento.ativo} = 1 and ${pontosAtendimento.setorId} = ${evento.setorId})`
+    : sql<number>`1`
+  const rows = await db.select({ total: ativas.total, paValido, membroId: candidatos.membroId }).from(ativas)
+    .leftJoin(candidatos, sql`${ativas.total} = ${ids.length}`).all() as { total: number; paValido: number; membroId: string | null }[]
+  if (rows[0]?.total !== ids.length) throw new ErroProjecaoImportacao('Função convocada indisponível')
+  if (rows[0]?.paValido !== 1) throw new PaIndisponivelImportacao()
   if (rows.length > 10000) throw new ErroProjecaoImportacao('Limite de destinatários excedido')
-  return rows.map(r => r.membroId)
+  return rows.flatMap(r => r.membroId === null ? [] : [r.membroId])
 }

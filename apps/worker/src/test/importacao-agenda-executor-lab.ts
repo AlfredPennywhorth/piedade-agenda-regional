@@ -99,9 +99,18 @@ export async function executarRevalidadoLaboratorio(
   const estado = await db.get(sql`SELECT versao FROM lab_importacao_estado WHERE id=1`) as {versao:number} | undefined
   if (!estado || !Number.isSafeInteger(estado.versao)) throw new Error('ESTADO_INDISPONIVEL')
   const contexto = await carregarContexto()
-  const r = await revalidarPlanoInterno(entrada, contexto, digestPrevia)
+  if (!contexto.namespace.trim() || !lote.trim()) throw new Error('Controle inválido')
+  const anterior = await db.get(sql`SELECT digest FROM lab_importacao_recibos WHERE namespace=${contexto.namespace} AND lote=${lote}`) as {digest:string} | undefined
+  const r = await revalidarPlanoInterno(entrada, contexto, digestPrevia, anterior ? 'RECUPERAR_RECIBO' : 'NOVA_GRAVACAO')
   if (!r.aptoParaEnsaio) throw new Error(r.motivo)
   const digest = await digestLaboratorio(r.resolvidos, contexto.atorId, contexto.namespace)
+  if (anterior) {
+    // Somente leitura: nunca cair no executor se o recibo desaparecer.
+    const atual = await db.get(sql`SELECT r.digest, r.resultado, e.versao FROM lab_importacao_recibos r CROSS JOIN lab_importacao_estado e WHERE r.namespace=${contexto.namespace} AND r.lote=${lote} AND e.id=1`) as {digest:string;resultado:string;versao:number} | undefined
+    if (!atual || atual.versao !== estado.versao) throw new Error('ESTADO_DESATUALIZADO')
+    if (anterior.digest !== digest || atual.digest !== digest) throw new Error('CONTEUDO_DIFERENTE')
+    return JSON.parse(atual.resultado) as {series:string[];eventos:string[];convocacoes:string[]}
+  }
   return executarImportacaoLaboratorio(db, r.resolvidos, contexto.atorId, {
     namespace: contexto.namespace, lote, digest, versao: estado.versao,
   })

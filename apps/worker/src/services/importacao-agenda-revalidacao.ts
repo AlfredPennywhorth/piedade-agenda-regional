@@ -1,6 +1,6 @@
 import { validarLinhasAgenda2027 } from '@piedade/shared'
 import { validarEntradaPrevia } from './importacao-agenda-previa'
-import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
+import { indexarCatalogoImportacao, resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
 import { expandirImportacao, detectarAchadosImportacao, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 import { planejarPersistenciaAgenda2027 } from './importacao-agenda-plano'
 import { digestIdentidadeImportacao } from './importacao-agenda-identidade'
@@ -19,7 +19,8 @@ type ContextoAtual = {
 // Ensaio sem escrita: não recebe autorização ou catálogo do corpo HTTP.
 // O chamador deverá obter contexto atual no servidor e proteger a mesma
 // versão do estado no batch atômico. Ainda não existe esse gate de produção.
-export async function revalidarPlanoInterno(entrada: unknown, contexto: ContextoAtual, digestEsperado: string) {
+export async function revalidarPlanoInterno(entrada: unknown, contexto: ContextoAtual, digestEsperado: string,
+  modo: 'NOVA_GRAVACAO' | 'RECUPERAR_RECIBO' = 'NOVA_GRAVACAO') {
   const negar = (motivo: string) => ({ aptoParaEnsaio: false as const, motivo, confirmacaoDisponivel: false as const })
   try {
     if (!/^[a-f0-9]{64}$/.test(digestEsperado)) return negar('DIGEST_INVALIDO')
@@ -29,8 +30,9 @@ export async function revalidarPlanoInterno(entrada: unknown, contexto: Contexto
     const resolvidos: Resolvido[] = []
     const publicos = new Map<number, string[]>()
     let total = 0
+    const indice = indexarCatalogoImportacao(contexto.resolucao.catalogo)
     for (const linha of estrutural.registros) {
-      const r = resolverRegistroAgenda2027(linha, contexto.resolucao)
+      const r = resolverRegistroAgenda2027(linha, contexto.resolucao, indice)
       if (!r.registro || r.erros.length) return negar('REFERENCIA_OU_PERMISSAO_INVALIDA')
       resolvidos.push(r.registro)
       const publico = await contexto.projetarPublico(r.registro)
@@ -40,11 +42,15 @@ export async function revalidarPlanoInterno(entrada: unknown, contexto: Contexto
       if (total > 100000) return negar('LIMITE_PUBLICO')
       publicos.set(linha.linha, ids)
     }
-    if (!contexto.coberturaIntegral) return negar('COBERTURA_INCOMPLETA')
-    const ocorrencias = expandirImportacao(resolvidos).map(o => ({ ...o, membrosIds: publicos.get(o.linha!) }))
-    const conflitos = detectarAchadosImportacao(ocorrencias, contexto.existentes)
-    if (conflitos.publicoIncompleto) return negar('PUBLICO_INCOMPLETO')
-    if (conflitos.achados.length) return negar('CONFLITOS_PENDENTES')
+    // Um recibo confirmado não é uma nova gravação. O chamador de laboratório
+    // deve validar a existência e o digest do recibo e a versão antes de retorná-lo.
+    if (modo === 'NOVA_GRAVACAO') {
+      if (!contexto.coberturaIntegral) return negar('COBERTURA_INCOMPLETA')
+      const ocorrencias = expandirImportacao(resolvidos).map(o => ({ ...o, membrosIds: publicos.get(o.linha!) }))
+      const conflitos = detectarAchadosImportacao(ocorrencias, contexto.existentes)
+      if (conflitos.publicoIncompleto) return negar('PUBLICO_INCOMPLETO')
+      if (conflitos.achados.length) return negar('CONFLITOS_PENDENTES')
+    }
     const plano = planejarPersistenciaAgenda2027(resolvidos, contexto.atorId)
     const digest = await digestIdentidadeImportacao({
       atorId: contexto.atorId, namespace: contexto.namespace,

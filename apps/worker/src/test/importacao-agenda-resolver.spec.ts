@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
-import { resolverRegistroAgenda2027, type ContextoResolucao, type ReferenciaImportacao } from '../services/importacao-agenda-resolver'
+import { indexarCatalogoImportacao, resolverRegistroAgenda2027, type ContextoResolucao, type ReferenciaImportacao } from '../services/importacao-agenda-resolver'
 
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n).padStart(12, '0')
 const catalogo: ReferenciaImportacao[] = [
@@ -56,23 +56,41 @@ describe('resolução institucional de importação', () => {
   })
   it('rejeita 81 funções antes de consultar o catálogo e aceita 80 válidas', () => {
     const refs: ReferenciaImportacao[] = [...catalogo,...Array.from({length:80},(_,i)=>({id:id(100+i),tipo:'FUNCAO' as const,nome:'F'+i,ativo:true}))]
-    const filtros=vi.spyOn(refs,'filter')
+    const iteracoes=vi.spyOn(refs,Symbol.iterator)
     const muitos=Array.from({length:81},(_,i)=>'F'+i).join(';')
     const rejeitado=resolverRegistroAgenda2027(registro({13:muitos}),{...ctx,catalogo:refs})
     expect(rejeitado).toMatchObject({registro:null,erros:[{campo:'Funções convocadas',mensagem:expect.stringContaining('80 funções')}]})
-    expect(filtros).not.toHaveBeenCalled()
+    expect(iteracoes).not.toHaveBeenCalled()
     const valido=resolverRegistroAgenda2027(registro({13:muitos.split(';').slice(0,80).join(';')}),{...ctx,catalogo:refs})
     expect(valido.erros).toEqual([])
     expect(valido.registro?.convocacao?.funcaoIds).toHaveLength(80)
   })
   it('interrompe buscas de funções inválidas ao atingir limite de diagnósticos', () => {
     const refs=[...catalogo]
-    const filtros=vi.spyOn(refs,'filter')
-    const r=resolverRegistroAgenda2027(registro({13:Array.from({length:80},(_,i)=>'Inexistente'+i).join(';')}),{...ctx,catalogo:refs})
+    const indice=indexarCatalogoImportacao(refs)
+    const buscas=vi.spyOn(indice,'get')
+    const r=resolverRegistroAgenda2027(registro({13:Array.from({length:80},(_,i)=>'Inexistente'+i).join(';')}),{...ctx,catalogo:refs},indice)
     expect(r.registro).toBeNull()
     expect(r.erros).toHaveLength(10)
     expect(r.erros[r.erros.length-1]?.mensagem).toMatch(/Limite de diagnósticos/)
-    expect(filtros).toHaveBeenCalledTimes(11) // escopo, local e nove funções
+    expect(buscas).toHaveBeenCalledTimes(11) // escopo, local e nove funções
+  })
+  it('reutiliza catálogo indexado, preservando aliases, pai, ativo e ambiguidades', () => {
+    const refs: ReferenciaImportacao[] = [...catalogo,
+      { ...catalogo[6], nome: 'MÚSICO' },
+      { ...catalogo[3], id: id(20), paiId: id(10) },
+      { ...catalogo[3], id: id(21), ativo: false },
+    ]
+    const iteracoes=vi.spyOn(refs,Symbol.iterator)
+    const contexto={...ctx,catalogo:refs}
+    const indice=indexarCatalogoImportacao(refs)
+    const r=registro({11:'Sala A',13:'Músico; MÚSICO; mus'})
+    for (let i=0;i<50;i++) {
+      expect(resolverRegistroAgenda2027(r,contexto,indice).registro?.convocacao?.funcaoIds).toEqual([id(7)])
+    }
+    expect(iteracoes).toHaveBeenCalledTimes(1)
+    const ambiguo=[...refs,{...catalogo[6],id:id(22)}]
+    expect(resolverRegistroAgenda2027(r,{...ctx,catalogo:ambiguo,podeUsarReferencia:ref=>ref.id!==id(22)}).registro).toBeNull()
   })
   it('usa schema de séries e não cria convocação sem funções', () => {
     const r = resolverRegistroAgenda2027(registro({ 14: 'MENSAL_POSICAO_SEMANA', 15: '31/12/2027', 16: 'SABADO', 18: '2' }), ctx)
