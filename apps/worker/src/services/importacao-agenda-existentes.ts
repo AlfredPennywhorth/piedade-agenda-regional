@@ -3,6 +3,7 @@ import { eventos as e, convocacoes as c, convocacaoDestinatarios as d, membros a
 import { condicaoEventosVisiveis } from '../security/eventos'
 import type { ContextoPermissoes } from '../security/permissoes'
 import type { OcorrenciaImportacao } from './importacao-agenda-conflitos'
+import { condicaoMembroNoPaDoEvento } from './projecao-convocacao-pa'
 
 const LIMITE_EXISTENTES = 10000
 
@@ -37,7 +38,7 @@ export async function carregarCompromissosImportacao(db: any, contexto: Contexto
     // O filtro do membro fica no JOIN para conservar o marcador de público vazio.
     const membroAtivo = db.select({ id: m.id }).from(m).where(and(eq(m.id, d.membroId), eq(m.ativo, true)))
     const destinatarios = await db.select({ eventoId: c.eventoId, membroId: d.membroId }).from(c)
-      .leftJoin(d, and(eq(d.convocacaoId, c.id), exists(membroAtivo)))
+      .leftJoin(d, and(eq(d.convocacaoId, c.id), exists(membroAtivo), condicaoMembroNoPaDoEvento(c.eventoId, d.membroId)))
       .where(and(inArray(c.eventoId, ids), eq(c.status, 'PUBLICADA'), eq(c.ativo, true)))
       // Convocação única por evento: até ids.length marcadores nulos adicionais.
       .limit(100001 - total + ids.length).all() as {eventoId:string;membroId:string|null}[]

@@ -116,14 +116,14 @@ export async function ensaiarParidadeInstitucional(db: any) {
   }
   const contexto=await carregarContextoPermissoes(db,ator)
   const eventosSnapshot: string[]=[]
-  for (const status of ['PUBLICADA','PUBLICADA','CANCELADA','RASCUNHO','PUBLICADA'] as const) {
+  for (const status of ['PUBLICADA','PUBLICADA','CANCELADA','RASCUNHO','PUBLICADA','PUBLICADA','PUBLICADA'] as const) {
     const eventoId=id(), convocacaoId=id()
     const pos=eventosSnapshot.length
     eventosSnapshot.push(eventoId)
     await db.insert(s.eventos).values({id:eventoId,titulo:'Snapshot fictício',modalidade:'ONLINE',
-      inicioEm:'2027-06-01T12:00:00.000Z',fimEm:'2027-06-01T13:00:00.000Z',regionalId:regional}).run()
+      inicioEm:'2027-06-01T12:00:00.000Z',fimEm:'2027-06-01T13:00:00.000Z',...(pos>=5?{setorId:setor,pontoAtendimentoId:pa}:{regionalId:regional})}).run()
     await db.insert(s.convocacoes).values({id:convocacaoId,eventoId,status}).run()
-    if(pos===0||pos===2||pos===4) await db.insert(s.convocacaoDestinatarios).values({id:id(),convocacaoId,membroId:pos===4?inativo:comum}).run()
+    if(pos===0||pos===2||pos===4||pos>=5) await db.insert(s.convocacaoDestinatarios).values({id:id(),convocacaoId,membroId:pos===4?inativo:pos===6?dcoOutro:comum}).run()
   }
   const existentes=await carregarCompromissosImportacao(db,contexto)
   const publicados=eventosSnapshot.map(eventoId=>existentes.find(e=>e.chave===eventoId))
@@ -132,5 +132,7 @@ export async function ensaiarParidadeInstitucional(db: any) {
   assert(JSON.stringify(publicos[0])===JSON.stringify([comum]),'snapshot publicado com destinatário ativo')
   assert(JSON.stringify(publicos[1])==='[]' && JSON.stringify(publicos[4])==='[]','snapshot publicado vazio ou destinatário inativo')
   assert(publicos[2]===undefined && publicos[3]===undefined,'snapshot cancelado ou rascunho desconhecido')
+  assert(JSON.stringify(publicos[5])==='[]','destinatário histórico fora do PA não é público atual')
+  assert(JSON.stringify(publicos[6])===JSON.stringify([dcoOutro]),'exceção intersetorial vigente permanece elegível ao PA')
   return casos
 }
