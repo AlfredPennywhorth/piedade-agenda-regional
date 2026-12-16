@@ -74,6 +74,7 @@ export function ImportacaoAgenda2027() {
       if (controller.signal.aborted) return
       if (e instanceof ErroLeituraAgenda2027Xlsx) setErro(e.message)
       else if (e instanceof ApiError && Array.isArray(e.body?.erros)) setErros(e.body.erros)
+      else if (e instanceof ApiError && (e.body?.code === 'LIMITE_EVENTOS_EXISTENTES' || e.body?.code === 'LIMITE_DESTINATARIOS_EXISTENTES') && typeof e.body?.error === 'string') setErro(e.body.error)
       else if (e instanceof ApiError && e.body?.code === 'LIMITE_PUBLICO_IMPORTACAO') setErro('Limite de análise de público excedido. Divida a planilha e analise novamente.')
       else setErro('Não foi possível analisar a planilha. Verifique o formato, os limites e sua sessão.')
     } finally {

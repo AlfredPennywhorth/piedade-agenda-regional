@@ -11,7 +11,7 @@ describe('paridade institucional da prévia com publicação real',()=>{
       sqlite.pragma('foreign_keys = ON')
       setupDb(sqlite)
       expect(await ensaiarParidadeInstitucional(drizzle(sqlite))).toHaveLength(9)
-      expect(sqlite.pragma('foreign_key_check')).toEqual([])
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {sqlite.close()}
   })
 })

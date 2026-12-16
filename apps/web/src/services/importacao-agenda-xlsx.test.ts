@@ -42,6 +42,25 @@ describe('leitor XLSX agenda 2027', () => {
     expect(r.erros).toEqual([])
     expect(r.registros[0]).toMatchObject({codigo:'COD_x0041_',campos:{'Escopo nome / caminho':'Setor_x0041_'}})
   })
+  const dataIso = (data: string, inicio: string, fim: string) => header + valid
+    .replace(cell(1,6,'09/01/2027'), '<c r="B6" t="d"><v>'+data+'</v></c>')
+    .replace(cell(2,6,'19:00'), '<c r="C6" t="d"><v>'+inicio+'</v></c>')
+    .replace(cell(3,6,'21:00'), '<c r="D6" t="d"><v>'+fim+'</v></c>')
+  it('aceita células ISO de data civil à meia-noite e horas em minutos exatos', () => {
+    const r=lerAgenda2027Xlsx(workbook(dataIso('2027-01-09T00:00:00','19:00:00','21:00:00.000')))
+    expect(r.erros).toEqual([])
+    expect(r.registros[0]).toMatchObject({dataInicio:'2027-01-09',horarioInicio:'19:00',horarioFim:'21:00'})
+  })
+  it.each([
+    ['2026-01-09T00:00:00','19:00:00','21:00:00'],
+    ['2027-02-30T00:00:00','19:00:00','21:00:00'],
+    ['2027-01-09T00:00:01','19:00:00','21:00:00'],
+    ['2027-01-09','19:00:01','21:00:00'],
+    ['2027-01-09','19:00:00','21:00:00.001'],
+    ['2027-01-09','19:00:00Z','21:00:00'],
+  ])('rejeita datas inválidas ou horários ISO sem minuto exato', (data,inicio,fim) => {
+    expect(lerAgenda2027Xlsx(workbook(dataIso(data,inicio,fim))).erros.length).toBeGreaterThan(0)
+  })
   it('rejeita cabeçalho incompatível', () => {
     expect(lerAgenda2027Xlsx(workbook(valid)).erros[0].campo).toBe('Cabeçalho')
   })

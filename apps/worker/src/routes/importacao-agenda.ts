@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { authMiddleware, type Variables } from '../middleware/auth'
 import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
-import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
+import { carregarCompromissosImportacao, LimiteCompromissosExistentes } from '../services/importacao-agenda-existentes'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
 import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos'
 import { prepararPreviaAgenda2027ComPublico, validarEntradaPrevia } from '../services/importacao-agenda-previa'
@@ -32,10 +32,11 @@ importacaoAgendaRouter.post('/previa', bodyLimit({
     const contexto = await carregarCatalogoImportacao(c.get('db'), c.get('membroId'), pedidos)
     const existentes = await carregarCompromissosImportacao(c.get('db'), c.get('contextoPermissoes'))
     // Consulta limitada aos eventos visíveis; não certifica ausência global de conflitos.
-    // O público dos compromissos existentes ainda não está projetado.
+    // Eventos sem convocação publicada continuam com público desconhecido.
     const previa = await prepararPreviaAgenda2027ComPublico(c.get('db'), { cabecalho: [...CABECALHO_AGENDA_2027], linhas: entrada.linhas }, contexto, existentes)
     return c.json({ ...previa, conflitosExistentesVerificados: false, compromissosVisiveisConsultados: true, publicoIncompleto: true })
   } catch (e) {
+    if (e instanceof LimiteCompromissosExistentes) return c.json({ error: e.message, code: e.code, confirmacaoDisponivel: false }, 400)
     if (e instanceof LimitePublicoImportacao) return c.json({ error: e.message, code: 'LIMITE_PUBLICO_IMPORTACAO', confirmacaoDisponivel: false }, 400)
     return c.json({ error: 'Não foi possível preparar a importação' }, 400)
   }

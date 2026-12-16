@@ -150,6 +150,14 @@ describe('Interface de pré-validação XLSX', () => {
     expect(screen.queryByText(/Alertas de conflitos/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
   })
+  it.each(['LIMITE_EVENTOS_EXISTENTES','LIMITE_DESTINATARIOS_EXISTENTES'])('orienta sobre limite anual existente %s', async code => {
+    const error='Limite de compromissos existentes excedido. Dividir a planilha não reduz a consulta anual.'
+    vi.mocked(fetchWithAuth).mockRejectedValue(new ApiError(400,'Limite',{code,error,confirmacaoDisponivel:false}))
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(error)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
+  })
   it('cancela requisição ao fechar painel', async () => {
     vi.mocked(fetchWithAuth).mockImplementation(() => new Promise(() => {}))
     const { unmount } = render(<ImportacaoAgenda2027 />)

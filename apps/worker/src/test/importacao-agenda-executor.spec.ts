@@ -168,7 +168,7 @@ describe('Identidade de linha entre lotes', () => {
       parcial[0].codigo = 'NOVO'
       await expect(executarImportacaoLaboratorio(db,parcial,ator,{...controle,lote:'outro',versao:versao(),digest:await digestLaboratorio(parcial,ator,namespace)})).rejects.toThrow()
       expect(snapshot()).toEqual(antes)
-      expect(sqlite.pragma('foreign_key_check')).toEqual([])
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {sqlite.close()}
   })
   it('não recupera recibo com versão revogada e reverte reservas em falha tardia', async () => {
@@ -214,7 +214,7 @@ describe('Concorrência versionada e autorização institucional real', () => {
       instalarVersionamentoLaboratorio(sqlite)
       const snapshot = async () => JSON.stringify([...tabelas,'lab_importacao_recibos','lab_importacao_codigos','lab_importacao_guardas'].map(t=>sqlite.prepare('SELECT * FROM '+t+' ORDER BY rowid').all()))
       expect(await ensaiarAutorizacaoRealLaboratorio(db,ator,setor,id(8),id(9),snapshot)).toBe(true)
-      expect(sqlite.pragma('foreign_key_check')).toEqual([])
+      expect(sqlite.prepare('PRAGMA foreign_key_check').all()).toEqual([])
     } finally {sqlite.close()}
   })
 })

@@ -83,6 +83,32 @@ describe('catálogo institucional de importação', () => {
       sqlite.prepare('DELETE FROM locais WHERE id IN (?,?,?,?)').run(legado,particular,incompleto,inativo)
     }
   })
+  it('aceita o próprio gestor fora da residência como organizador explícito ou implícito da série', async () => {
+    const sessao=await criarSessaoAutenticadaTeste(sqlite,'importacao-auto-organizador')
+    const ator=id(88)
+    sqlite.prepare('INSERT INTO membros (id,nome,casa_id) VALUES (?,?,?)').run(ator,'Gestor fora da residência','importacao-auto-organizador-casa')
+    sqlite.prepare('UPDATE contas_acesso SET membro_id=? WHERE id=?').run(ator,sessao.contaId)
+    sqlite.prepare('UPDATE sessoes SET membro_id=? WHERE conta_acesso_id=?').run(ator,sessao.contaId)
+    sqlite.prepare('DELETE FROM acessos_conta WHERE conta_acesso_id=?').run(sessao.contaId)
+    sqlite.prepare("INSERT INTO acessos_conta (id,conta_acesso_id,perfil_codigo,escopo_tipo,escopo_id) VALUES (?,?,'GESTOR_AGENDA','SETOR',?)").run(id(89),sessao.contaId,id(3))
+    const payload=entrada()
+    payload.linhas[0][14]='SEMANAL'
+    payload.linhas[0][15]='30/01/2027'
+    payload.linhas[0][16]='SABADO'
+    const enviar=()=>app.request('/importacao/previa',mesclarAutorizacao(sessao.token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))
+    const implicito=await enviar()
+    expect(implicito.status).toBe(200)
+    const antes=await implicito.json()
+    expect(antes).toMatchObject({erros:[],linhasValidas:[{tipo:'SERIE'}],confirmacaoDisponivel:false})
+    payload.linhas[0][12]=ator
+    const explicito=await enviar()
+    expect(explicito.status).toBe(200)
+    expect(await explicito.json()).toEqual(antes)
+    const ctx=await carregarCatalogoImportacao(db,ator,[{tipo:'SETOR',valor:'Setor 3'},{tipo:'SETOR',valor:'Setor 6'}])
+    expect(ctx.podeOrganizar?.(ator,'SETOR',id(3),'TERRITORIAL')).toBe(true)
+    expect(ctx.podeOrganizar?.(ator,'SETOR',id(6),'TERRITORIAL')).toBe(false)
+    expect(ctx.podeOrganizar?.(ator,null,null,'NACIONAL')).toBe(false)
+  })
   it('nega prévia sem autenticação', async () => {
     const res = await app.request('/importacao/previa',{method:'POST',body:JSON.stringify(entrada())})
     expect(res.status).toBe(401)
@@ -205,8 +231,8 @@ describe('catálogo institucional de importação', () => {
       let consultasPublico = 0
       let mudou = false
       const concorrente = drizzle(sqlite,{schema,logger:{logQuery(query) {
-        if (query.includes('from "convocacoes"')) consultasPublico++
-        if (!mudou && query.includes('from "convocacoes"') && query.includes('"convocacao_destinatarios"')) {
+        if (query.includes('left join "convocacoes"')) consultasPublico++
+        if (!mudou && query.includes('left join "convocacoes"') && query.includes('"convocacao_destinatarios"')) {
           sqlite.transaction(() => {
             sqlite.prepare("UPDATE convocacoes SET status='PUBLICADA' WHERE id=?").run(id(55))
             destinatario.run(id(58),id(55),membroId)
@@ -232,6 +258,69 @@ describe('catálogo institucional de importação', () => {
       sqlite.prepare('DELETE FROM membros WHERE id=?').run(id(66))
     }
   })
+
+  it('lê PA, publicação e público no mesmo snapshot mesmo após a seleção dos IDs', async () => {
+    const paA=id(80), paB=id(81), casa=id(82), membro=id(83), evento=id(84), convocacao=id(85), destinatario=id(86)
+    try {
+      sqlite.prepare('INSERT INTO pontos_atendimento (id,setor_id,nome) VALUES (?,?,?),(?,?,?)').run(paA,id(3),'PA anterior',paB,id(3),'PA vigente')
+      sqlite.prepare('INSERT INTO casas (id,setor_id,nome,ponto_atendimento_id) VALUES (?,?,?,?)').run(casa,id(3),'Casa PA vigente',paB)
+      sqlite.prepare('INSERT INTO membros (id,nome,casa_id) VALUES (?,?,?)').run(membro,'Membro PA vigente',casa)
+      sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id,ponto_atendimento_id) VALUES (?,?,'PRESENCIAL','2027-01-09T22:00:00.000Z','2027-01-10T00:00:00.000Z',?,?,?)").run(evento,'Evento de PA',id(3),id(8),paA)
+      sqlite.prepare("INSERT INTO convocacoes (id,evento_id,status) VALUES (?,?,'RASCUNHO')").run(convocacao,evento)
+      const contexto=await carregarContextoPermissoes(db,membroId)
+      const atualizar=sqlite.transaction(()=>{
+        sqlite.prepare('UPDATE eventos SET ponto_atendimento_id=? WHERE id=?').run(paB,evento)
+        sqlite.prepare('INSERT INTO convocacao_destinatarios (id,convocacao_id,membro_id) VALUES (?,?,?)').run(destinatario,convocacao,membro)
+        sqlite.prepare("UPDATE convocacoes SET status='PUBLICADA' WHERE id=?").run(convocacao)
+      })
+      let mudou=false
+      const concorrente=drizzle(sqlite,{schema,logger:{logQuery(query) {
+        if (!mudou && query.includes('left join "convocacoes"') && query.includes('"convocacao_destinatarios"')) { atualizar(); mudou=true }
+      }}})
+      const durante=(await carregarCompromissosImportacao(concorrente,contexto)).find(o=>o.chave===evento)
+      const depois=(await carregarCompromissosImportacao(db,contexto)).find(o=>o.chave===evento)
+      expect(mudou).toBe(true)
+      expect(durante).toMatchObject({pontoAtendimentoId:paB,membrosIds:[membro]})
+      expect(durante).toEqual(depois)
+    } finally {
+      sqlite.prepare('DELETE FROM convocacao_destinatarios WHERE id=?').run(destinatario)
+      sqlite.prepare('DELETE FROM convocacoes WHERE id=?').run(convocacao)
+      sqlite.prepare('DELETE FROM eventos WHERE id=?').run(evento)
+      sqlite.prepare('DELETE FROM membros WHERE id=?').run(membro)
+      sqlite.prepare('DELETE FROM casas WHERE id=?').run(casa)
+      sqlite.prepare('DELETE FROM pontos_atendimento WHERE id IN (?,?)').run(paA,paB)
+    }
+  })
+
+  it.each(['eventos','destinatarios'] as const)('informa limite anual de %s existentes pela rota, mesmo com uma linha', async tipo => {
+    const prefixo='imp-exist-limite-'
+    try {
+      sqlite.transaction(()=>{
+        const inserir=sqlite.prepare("INSERT INTO eventos (id,titulo,modalidade,inicio_em,fim_em,setor_id,local_id) VALUES (?,?,'PRESENCIAL','2027-03-01T12:00:00Z','2027-03-01T13:00:00Z',?,?)")
+        const n=tipo==='eventos'?10001:1001
+        for(let i=0;i<n;i++) inserir.run(prefixo+i,'Evento limite',id(3),id(8))
+        if(tipo==='destinatarios') {
+          const casa=id(87)
+          sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?)').run(casa,id(3),'Casa limite existentes')
+          const add=sqlite.prepare('INSERT INTO membros (id,nome,casa_id) VALUES (?,?,?)')
+          for(let i=0;i<100;i++) add.run(prefixo+'m'+i,'Membro limite '+i,casa)
+          const conv=sqlite.prepare("INSERT INTO convocacoes (id,evento_id,status) VALUES (?,?,'PUBLICADA')")
+          const dest=sqlite.prepare('INSERT INTO convocacao_destinatarios (id,convocacao_id,membro_id) VALUES (?,?,?)')
+          for(let i=0;i<n;i++){
+            conv.run(prefixo+'c'+i,prefixo+i)
+            for(let j=0;j<(i===1000?1:100);j++) dest.run(prefixo+'d'+i+'-'+j,prefixo+'c'+i,prefixo+'m'+j)
+          }
+        }
+      })()
+      const res=await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toEqual({code:tipo==='eventos'?'LIMITE_EVENTOS_EXISTENTES':'LIMITE_DESTINATARIOS_EXISTENTES',
+        error:expect.stringContaining('Dividir a planilha não reduz a consulta anual.'),confirmacaoDisponivel:false})
+    } finally {
+      sqlite.exec("DELETE FROM convocacao_destinatarios WHERE id LIKE 'imp-exist-limite-%'; DELETE FROM convocacoes WHERE id LIKE 'imp-exist-limite-%'; DELETE FROM eventos WHERE id LIKE 'imp-exist-limite-%'; DELETE FROM membros WHERE id LIKE 'imp-exist-limite-%'")
+      sqlite.prepare('DELETE FROM casas WHERE id=?').run(id(87))
+    }
+  }, 30000)
 
   it('autoriza delegação somente para organizador ativo do escopo gerido', async () => {
     sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?),(?,?,?)').run(id(30),id(3),'Casa A',id(31),id(6),'Casa B')

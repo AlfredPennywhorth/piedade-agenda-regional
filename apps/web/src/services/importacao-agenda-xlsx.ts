@@ -197,7 +197,12 @@ export function extrairCelulasAgenda2027Xlsx(data: Uint8Array) {
           value = Number(v)
         }
       } else if (t === 'str') value = decodificarTextoSpreadsheetML(v)
-      else if (t === 'd') value = v
+      else if (t === 'd') {
+        // Datas civis e horas exatas, sem conversão de fuso nem truncamento de segundos.
+        // O contrato compartilhado continua validando ano, calendário e coluna.
+        value = v.replace(/^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?$/, '$1')
+          .replace(/^((?:[01]\d|2[0-3]):[0-5]\d):00(?:\.0+)?$/, '$1')
+      }
       else if (v !== '') fail('Tipo de célula não suportado')
       if (typeof value === 'string' && value.length > 10000) fail('Célula excede limite de texto')
       if (n >= 4 && col >= width && value !== null && value !== '') fail('Colunas adicionais não permitidas')

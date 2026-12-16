@@ -95,6 +95,9 @@ export async function carregarCatalogoImportacao(db: any, membroId: string,
       chave('CASA', m.casaId), chave('SETOR', m.setorId),
       chave('ADMINISTRACAO', m.administracaoId), chave('REGIONAL', m.regionalId),
     ].filter(k => permitidos.has(k)))
+    // O próprio ator pode organizar nos escopos territoriais que está autorizado a gerir.
+    // Não amplia a elegibilidade de terceiros nem a regra de agenda externa.
+    if (m.id === membroId) for (const k of permitidos) escopos.add(k)
     if (externa && m.regionalId === regionalExterna) escopos.add('EXTERNA')
     // Para GT, exige vínculo funcional ativo e escopo gerenciável.
     organizadores.set(m.id, escopos)
