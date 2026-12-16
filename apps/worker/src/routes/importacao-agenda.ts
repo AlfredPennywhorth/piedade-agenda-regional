@@ -4,7 +4,7 @@ import { authMiddleware, type Variables } from '../middleware/auth'
 import { CABECALHO_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { carregarCompromissosImportacao, LimiteCompromissosExistentes } from '../services/importacao-agenda-existentes'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
-import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos'
+import { LimitePublicoImportacao, LimiteAnaliseImportacao } from '../services/importacao-agenda-conflitos'
 import { prepararPreviaAgenda2027ComPublico, validarEntradaPrevia } from '../services/importacao-agenda-previa'
 
 export const importacaoAgendaRouter = new Hono<{ Variables: Variables }>()
@@ -38,6 +38,7 @@ importacaoAgendaRouter.post('/previa', bodyLimit({
   } catch (e) {
     if (e instanceof LimiteCompromissosExistentes) return c.json({ error: e.message, code: e.code, confirmacaoDisponivel: false }, 400)
     if (e instanceof LimitePublicoImportacao) return c.json({ error: e.message, code: 'LIMITE_PUBLICO_IMPORTACAO', confirmacaoDisponivel: false }, 400)
-    return c.json({ error: 'Não foi possível preparar a importação' }, 400)
+    if (e instanceof LimiteAnaliseImportacao) return c.json({ error: e.message, code: 'LIMITE_ANALISE_IMPORTACAO', confirmacaoDisponivel: false }, 400)
+    return c.json({ error: 'Não foi possível preparar a importação', confirmacaoDisponivel: false }, 500)
   }
 })

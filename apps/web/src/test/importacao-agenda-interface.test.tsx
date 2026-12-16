@@ -71,6 +71,10 @@ describe('Interface de pré-validação XLSX', () => {
     render(<ImportacaoAgenda2027 />)
     selecionar()
     expect(await screen.findByText(/Linha 5 — Título/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/Análise concluída com \d+ erro/)
+    const lista=screen.getByRole('list',{name:'Erros da planilha'})
+    expect(lista).toHaveAttribute('tabindex','0')
+    expect(screen.getByRole('status')).not.toContainElement(lista)
     expect(fetchWithAuth).not.toHaveBeenCalled()
   })
   it.each([
@@ -141,6 +145,8 @@ describe('Interface de pré-validação XLSX', () => {
     render(<ImportacaoAgenda2027 />)
     selecionar()
     expect(await screen.findByText(/Linha 5 — Local: Referência indisponível/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Análise concluída com 1 erro.')
+    expect(screen.getByRole('list',{name:'Erros da planilha'})).toHaveAttribute('tabindex','0')
   })
   it('orienta divisão do lote ao exceder orçamento de público e mantém confirmação bloqueada', async () => {
     vi.mocked(fetchWithAuth).mockRejectedValue(new ApiError(400, 'Limite', {code:'LIMITE_PUBLICO_IMPORTACAO',confirmacaoDisponivel:false}))

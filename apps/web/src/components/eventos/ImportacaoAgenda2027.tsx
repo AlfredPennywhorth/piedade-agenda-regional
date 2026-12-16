@@ -75,6 +75,7 @@ export function ImportacaoAgenda2027() {
       if (e instanceof ErroLeituraAgenda2027Xlsx) setErro(e.message)
       else if (e instanceof ApiError && Array.isArray(e.body?.erros)) setErros(e.body.erros)
       else if (e instanceof ApiError && (e.body?.code === 'LIMITE_EVENTOS_EXISTENTES' || e.body?.code === 'LIMITE_DESTINATARIOS_EXISTENTES') && typeof e.body?.error === 'string') setErro(e.body.error)
+      else if (e instanceof ApiError && e.body?.code === 'LIMITE_ANALISE_IMPORTACAO' && typeof e.body?.error === 'string') setErro(e.body.error)
       else if (e instanceof ApiError && e.body?.code === 'LIMITE_PUBLICO_IMPORTACAO') setErro('Limite de análise de público excedido. Divida a planilha e analise novamente.')
       else setErro('Não foi possível analisar a planilha. Verifique o formato, os limites e sua sessão.')
     } finally {
@@ -107,6 +108,7 @@ export function ImportacaoAgenda2027() {
       <div role="status" aria-live="polite">
         {ocupado && <p>Validando estrutura e compromissos autorizados.</p>}
         {erro && <p className="text-red-800">{erro}</p>}
+        {!ocupado && erros.length > 0 && <p className="text-red-800">Análise concluída com {erros.length} {erros.length === 1 ? 'erro' : 'erros'}. Consulte a lista de erros da planilha.</p>}
         {previa && <p className="text-sm">{previa.linhasValidas.length} linhas válidas · {previa.totalOcorrencias} ocorrências · {previa.achados.length} alertas</p>}
       </div>
       {erros.length > 0 && <div className="space-y-2">

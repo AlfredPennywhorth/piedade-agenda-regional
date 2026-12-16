@@ -6,7 +6,7 @@ import * as s from '../db/schema'
 import { convocacoesRouter } from '../routes/convocacoes'
 import type { Variables } from '../middleware/auth'
 import { hashToken } from '../security/tokens'
-import { projetarDestinatariosImportacao } from '../services/importacao-agenda-elegibilidade'
+import { projetarDestinatariosImportacao, PaIndisponivelImportacao } from '../services/importacao-agenda-elegibilidade'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
 import { carregarCompromissosImportacao } from '../services/importacao-agenda-existentes'
 import { carregarContextoPermissoes } from '../security/permissoes'
@@ -134,5 +134,26 @@ export async function ensaiarParidadeInstitucional(db: any) {
   assert(publicos[2]===undefined && publicos[3]===undefined,'snapshot cancelado ou rascunho desconhecido')
   assert(JSON.stringify(publicos[5])==='[]','destinatário histórico fora do PA não é público atual')
   assert(JSON.stringify(publicos[6])===JSON.stringify([dcoOutro]),'exceção intersetorial vigente permanece elegível ao PA')
+  // Catálogo observado antes de transferência de PA sem vínculos.
+  // A projeção real no mesmo statement deve recusar tanto DCO quanto função comum.
+  const paTransferido=id(), casaTransferida=id(), membroTransferido=id()
+  await db.insert(s.pontosAtendimento).values({id:paTransferido,setorId:setor,nome:'PA transferido fictício'}).run()
+  const catalogoAnterior=await carregarCatalogoImportacao(db,ator,[{tipo:'SETOR',valor:setor}])
+  const refPa=catalogoAnterior.catalogo.find(r=>r.id===paTransferido)
+  assert(!!refPa && refPa.paiId===setor && catalogoAnterior.podeUsarReferencia(refPa),'PA autorizado antes da transferência')
+  assert((await projetarDestinatariosImportacao(db,{setorId:setor,pontoAtendimentoId:paTransferido},[f,dco])).length===0,'PA ativo com público vazio')
+  await db.update(s.pontosAtendimento).set({setorId:outroSetor}).where(eq(s.pontosAtendimento.id,paTransferido)).run()
+  await db.insert(s.casas).values({id:casaTransferida,setorId:outroSetor,nome:'Casa novo PA',pontoAtendimentoId:paTransferido}).run()
+  await db.insert(s.membros).values({id:membroTransferido,casaId:casaTransferida,nome:'Membro novo PA'}).run()
+  await vinculo(membroTransferido,f,{setorId:setor})
+  await vinculo(membroTransferido,dco,{casaId:casaTransferida})
+  for (const funcoes of [[f],[dco]]) {
+    let rejeitado=false
+    try { await projetarDestinatariosImportacao(db,{setorId:setor,pontoAtendimentoId:paTransferido},funcoes) }
+    catch(e) { rejeitado=e instanceof PaIndisponivelImportacao }
+    assert(rejeitado,'PA transferido rejeitado para vínculo comum e DCO')
+  }
+  assert(mesmos(await projetarDestinatariosImportacao(db,{setorId:outroSetor,pontoAtendimentoId:paTransferido},[dco]),[membroTransferido]),'PA após transferência elegível no novo setor')
+  assert((await projetarDestinatariosImportacao(db,{setorId:setor,pontoAtendimentoId:pa},[dco])).includes(dcoOutro),'exceção intersetorial permanece elegível')
   return casos
 }

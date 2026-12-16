@@ -3,7 +3,7 @@ import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { setupDb } from './setup'
 import * as schema from '../db/schema'
-import { projetarDestinatariosImportacao } from '../services/importacao-agenda-elegibilidade'
+import { projetarDestinatariosImportacao, PaIndisponivelImportacao } from '../services/importacao-agenda-elegibilidade'
 
 const sqlite = new Database(':memory:')
 sqlite.pragma('foreign_keys = ON')
@@ -38,6 +38,17 @@ describe('projeção institucional de destinatários', () => {
   it('DCO de Casa é elegível no Setor e respeita PA', async () => {
     expect((await projetarDestinatariosImportacao(db,{setorId:'s'},[dcoId])).sort()).toEqual(['m','m2'])
     expect(await projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'p'},[dcoId])).toEqual(['m'])
+  })
+  it('distingue PA ativo sem público de PA inexistente, inativo ou de outro setor', async () => {
+    sqlite.exec("INSERT INTO pontos_atendimento (id,setor_id,nome) VALUES ('pa-vazio','s','PA vazio')")
+    try {
+      expect(await projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'pa-vazio'},['f'])).toEqual([])
+      for (const escopo of [{setorId:'s2',pontoAtendimentoId:'p'},{setorId:'s',pontoAtendimentoId:'inexistente'},{regionalId:'r',pontoAtendimentoId:'p'}]) {
+        await expect(projetarDestinatariosImportacao(db,escopo,['f',dcoId])).rejects.toBeInstanceOf(PaIndisponivelImportacao)
+      }
+      sqlite.exec("UPDATE pontos_atendimento SET ativo=0 WHERE id='pa-vazio'")
+      await expect(projetarDestinatariosImportacao(db,{setorId:'s',pontoAtendimentoId:'pa-vazio'},['f',dcoId])).rejects.toBeInstanceOf(PaIndisponivelImportacao)
+    } finally { sqlite.exec("DELETE FROM pontos_atendimento WHERE id='pa-vazio'") }
   })
   it('GT inclui função externa do escopo institucional e deduplica vínculos', async () => {
     expect((await projetarDestinatariosImportacao(db,{grupoTrabalhoId:'g'},['f','f'])).sort()).toEqual(['m','m2','m5'])

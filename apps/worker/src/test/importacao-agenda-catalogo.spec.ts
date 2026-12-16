@@ -6,6 +6,7 @@ import * as schema from '../db/schema'
 import { setupDb } from './setup'
 import { criarSessaoAutenticadaTeste, mesclarAutorizacao } from './auth-test-helper'
 import { carregarCatalogoImportacao } from '../services/importacao-agenda-catalogo'
+import * as catalogoService from '../services/importacao-agenda-catalogo'
 import * as previaService from '../services/importacao-agenda-previa'
 import { LimitePublicoImportacao } from '../services/importacao-agenda-conflitos'
 import { importacaoAgendaRouter } from '../routes/importacao-agenda'
@@ -119,6 +120,24 @@ describe('catálogo institucional de importação', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({erros:[],totalOcorrencias:1,confirmacaoDisponivel:false,conflitosExistentesVerificados:false})
     expect(sqlite.prepare('SELECT count(*) AS n FROM eventos').get()).toEqual(antes)
+  })
+  it('retorna 500 sem expor exceção inesperada no carregamento do catálogo', async () => {
+    const spy=vi.spyOn(catalogoService,'carregarCatalogoImportacao').mockRejectedValueOnce(new Error('falha privada de infraestrutura'))
+    try {
+      const res=await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({error:'Não foi possível preparar a importação',confirmacaoDisponivel:false})
+      expect(spy).toHaveBeenCalledTimes(1)
+    } finally { spy.mockRestore() }
+  })
+  it('mantém orçamento de ocorrências e comparações como erro controlado 400', async () => {
+    const { LimiteAnaliseImportacao }=await import('../services/importacao-agenda-conflitos')
+    const spy=vi.spyOn(previaService,'prepararPreviaAgenda2027ComPublico').mockRejectedValueOnce(new LimiteAnaliseImportacao('Limite de ocorrências da importação excedido'))
+    try {
+      const res=await app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(entrada())}))
+      expect(res.status).toBe(400)
+      expect(await res.json()).toMatchObject({code:'LIMITE_ANALISE_IMPORTACAO',confirmacaoDisponivel:false})
+    } finally { spy.mockRestore() }
   })
   it('retorna falha controlada sem prévia parcial ao exceder orçamento de público', async () => {
     const spy=vi.spyOn(previaService,'prepararPreviaAgenda2027ComPublico').mockRejectedValueOnce(new LimitePublicoImportacao())

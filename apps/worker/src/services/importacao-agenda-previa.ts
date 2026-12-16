@@ -1,8 +1,8 @@
 import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, excedeLimiteTextoAgenda2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
-import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, LimitePublicoImportacao, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
+import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, LimitePublicoImportacao, LimiteAnaliseImportacao, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 
-import { projetarDestinatariosImportacao } from './importacao-agenda-elegibilidade'
+import { projetarDestinatariosImportacao, ErroProjecaoImportacao, PaIndisponivelImportacao } from './importacao-agenda-elegibilidade'
 
 type Resolvido = NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>
 
@@ -65,8 +65,11 @@ export async function prepararPreviaAgenda2027ComPublico(db: any, entrada: unkno
       let publico: string[]
       try {
         publico = await projetarDestinatariosImportacao(db, r.payload, r.convocacao.funcaoIds)
-      } catch {
-        dados.erros.push({ linha: r.linha, campo: 'Funções convocadas', mensagem: 'Não foi possível projetar os destinatários elegíveis' })
+      } catch (e) {
+        if (!(e instanceof ErroProjecaoImportacao)) throw e
+        dados.erros.push(e instanceof PaIndisponivelImportacao
+          ? { linha: r.linha, campo: 'Ponto de atendimento', mensagem: e.message }
+          : { linha: r.linha, campo: 'Funções convocadas', mensagem: 'Não foi possível projetar os destinatários elegíveis' })
         continue
       }
       // O orçamento agregado é do lote inteiro, não um erro localizado.
@@ -92,7 +95,7 @@ function montarPrevia({ erros, resolvidos }: ReturnType<typeof resolverEntrada>,
       erros.push({ linha: r.linha, campo: 'Recorrência', mensagem: 'Série sem ocorrências no período informado' })
       continue
     }
-    if (ocorrencias.length + expandidas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new Error('Limite de ocorrências da importação excedido')
+    if (ocorrencias.length + expandidas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new LimiteAnaliseImportacao('Limite de ocorrências da importação excedido')
     for (const o of expandidas) ocorrencias.push({ ...o, membrosIds: publicos.get(r.linha) })
     validos.push(r)
   }

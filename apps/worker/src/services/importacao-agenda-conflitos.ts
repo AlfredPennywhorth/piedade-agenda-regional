@@ -5,6 +5,7 @@ import type { resolverRegistroAgenda2027 } from './importacao-agenda-resolver'
 type Resolvido = NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>
 export const LIMITE_OCORRENCIAS_IMPORTACAO = 10000
 export class SerieSemOcorrencias extends Error {}
+export class LimiteAnaliseImportacao extends Error {}
 const LIMITE_COMPARACOES = 500000
 const LIMITE_ACHADOS = 10000
 // Orçamento adicional ao de pares: públicos importados e existentes têm
@@ -66,7 +67,7 @@ export function expandirImportacao(registros: readonly Resolvido[]): OcorrenciaI
           destino: JSON.stringify([null, null, null]), urlOnline: p.urlOnline })
       }
     }
-    if (saida.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new Error('Limite de ocorrências da importação excedido')
+    if (saida.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new LimiteAnaliseImportacao('Limite de ocorrências da importação excedido')
   }
   return saida
 }
@@ -81,7 +82,7 @@ function assinatura(o: OcorrenciaImportacao) {
 // Achados de prévia, não decisões de autorização. Não retorna IDs ou nomes de
 // compromissos existentes. A API deverá filtrar dados e revalidar antes da gravação.
 export function detectarAchadosImportacao(importadas: readonly OcorrenciaImportacao[], existentes: readonly OcorrenciaImportacao[]) {
-  if (importadas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new Error('Limite de ocorrências da importação excedido')
+  if (importadas.length > LIMITE_OCORRENCIAS_IMPORTACAO) throw new LimiteAnaliseImportacao('Limite de ocorrências da importação excedido')
   // Cada linha expandida compartilha a referência de público. O cache é
   // exclusivamente desta execução, sem compartilhar dados entre requisições.
   const publicos = new WeakMap<readonly string[], Set<string>>()
@@ -127,12 +128,12 @@ export function detectarAchadosImportacao(importadas: readonly OcorrenciaImporta
     for (let j = avancar(i); j < todos.length; j = avancar(j)) {
       const b = todos[j]
       if (b.inicio > a.fim + JANELA_TRANSICAO_MS) break
-      if (++comparacoes > LIMITE_COMPARACOES) throw new Error('Limite de comparações excedido; divida a importação')
+      if (++comparacoes > LIMITE_COMPARACOES) throw new LimiteAnaliseImportacao('Limite de comparações excedido; divida a importação')
       const emitir = (tipo: AchadoImportacao['tipo']) => {
         const primeiro = a.o.linha !== null ? a.o : b.o
         const outro = primeiro === a.o ? b.o : a.o
         achados.push({ linha: primeiro.linha!, outraLinha: outro.linha, tipo, inicioEm: primeiro.inicioEm })
-        if (achados.length > LIMITE_ACHADOS) throw new Error('Limite de achados excedido; divida a importação')
+        if (achados.length > LIMITE_ACHADOS) throw new LimiteAnaliseImportacao('Limite de achados excedido; divida a importação')
       }
       if (a.assinatura === b.assinatura) { emitir('DUPLICIDADE'); continue }
       const tipo = tipoConflitoTemporal(a.o, b.o)
