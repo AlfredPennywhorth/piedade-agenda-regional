@@ -1,0 +1,55 @@
+name: Laboratório isolado — dependência XLSX (492)
+
+on:
+  pull_request:
+    branches: [develop]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-importacao-492-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validar:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/importacao-agenda-2027-492' && github.event.pull_request.number == 493
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+          run_install: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Gerar lockfile com dependência exata
+        run: |
+          set -euo pipefail
+          pnpm --filter @piedade/web add --save-exact --lockfile-only --ignore-scripts fflate@0.8.4
+          git diff --check
+          git diff --stat
+          git diff -- apps/web/package.json pnpm-lock.yaml
+          git diff -- apps/web/package.json pnpm-lock.yaml > /tmp/dependencia-xlsx.patch
+      - name: Preservar patch para revisão
+        uses: actions/upload-artifact@v4
+        with:
+          name: dependencia-xlsx-patch
+          path: /tmp/dependencia-xlsx.patch
+          retention-days: 3
+      - name: Instalar sem scripts de dependências
+        run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Auditoria de dependências de produção
+        run: pnpm audit --prod
+      - name: Typecheck
+        run: pnpm -r typecheck
+      - name: Testes compartilhados e frontend
+        run: |
+          pnpm --filter @piedade/shared test
+          pnpm --filter @piedade/web test
