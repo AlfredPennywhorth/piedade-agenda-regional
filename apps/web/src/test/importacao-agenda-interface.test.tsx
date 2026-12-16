@@ -3,13 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ImportacaoAgenda2027 } from '../components/eventos/ImportacaoAgenda2027'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
 import { ApiError, fetchWithAuth } from '../api/apiClient'
-import { extrairCelulasAgenda2027Xlsx } from '../services/importacao-agenda-xlsx'
+import { ErroLeituraAgenda2027Xlsx, extrairCelulasAgenda2027Xlsx } from '../services/importacao-agenda-xlsx'
 
 vi.mock('../api/apiClient', async importOriginal => ({
   ...await importOriginal<typeof import('../api/apiClient')>(),
   fetchWithAuth: vi.fn(),
 }))
-vi.mock('../services/importacao-agenda-xlsx', () => ({
+vi.mock('../services/importacao-agenda-xlsx', async importOriginal => ({
+  ...await importOriginal<typeof import('../services/importacao-agenda-xlsx')>(),
   extrairCelulasAgenda2027Xlsx: vi.fn(),
 }))
 
@@ -70,6 +71,67 @@ describe('Interface de pré-validação XLSX', () => {
     render(<ImportacaoAgenda2027 />)
     selecionar()
     expect(await screen.findByText(/Linha 5 — Título/)).toBeInTheDocument()
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+  })
+  it.each([
+    'Fórmulas não permitidas na aba Agenda 2027',
+    'Aba Agenda 2027 ausente ou duplicada',
+    'Sistema de datas 1904 não suportado',
+    'Linha inválida, duplicada ou fora do limite',
+  ])('exibe diagnóstico controlado do leitor: %s', async mensagem => {
+    vi.mocked(extrairCelulasAgenda2027Xlsx).mockImplementation(() => { throw new ErroLeituraAgenda2027Xlsx(mensagem) })
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(mensagem)).toBeInTheDocument()
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
+  })
+  it('não expõe mensagem de falha inesperada do leitor', async () => {
+    vi.mocked(extrairCelulasAgenda2027Xlsx).mockImplementation(() => { throw new Error('diagnóstico interno') })
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(/Não foi possível analisar a planilha/)).toBeInTheDocument()
+    expect(screen.queryByText('diagnóstico interno')).not.toBeInTheDocument()
+    expect(fetchWithAuth).not.toHaveBeenCalled()
+  })
+  function loteTexto(n: number, texto: string) {
+    const payload = entrada()
+    payload.linhas = Array.from({length:n}, (_,i) => {
+      const linha = [...payload.linhas[0]]
+      linha[24] = texto
+      linha[28] = 'TEXTO-' + i
+      return linha
+    })
+    return payload
+  }
+  it.each([0, 1])('valida o limite agregado incluindo cabeçalho, excesso %i', async excesso => {
+    const payload = loteTexto(210, '')
+    const tamanhoBase = [payload.cabecalho, ...payload.linhas].flat().reduce((n,c) => n + (c?.length ?? 0), 0)
+    let restante = 2*1024*1024 - tamanhoBase + excesso
+    for (const linha of payload.linhas) {
+      const tamanho = Math.min(restante, 10000)
+      linha[24] = 'a'.repeat(tamanho)
+      restante -= tamanho
+    }
+    expect(restante).toBe(0)
+    expect(new TextEncoder().encode(JSON.stringify(payload)).length).toBeLessThan(4*1024*1024)
+    vi.mocked(extrairCelulasAgenda2027Xlsx).mockReturnValue(payload)
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    if (excesso) {
+      expect(await screen.findByText(/Limite de texto.*Divida a planilha/)).toBeInTheDocument()
+      expect(fetchWithAuth).not.toHaveBeenCalled()
+    } else {
+      await waitFor(() => expect(fetchWithAuth).toHaveBeenCalledTimes(1))
+    }
+    expect(screen.getByRole('button', { name: /Confirmar importação/ })).toBeDisabled()
+  })
+  it('preserva limite independente de 4 MiB do corpo UTF-8', async () => {
+    const payload = loteTexto(150, '漢'.repeat(10000))
+    vi.mocked(extrairCelulasAgenda2027Xlsx).mockReturnValue(payload)
+    render(<ImportacaoAgenda2027 />)
+    selecionar()
+    expect(await screen.findByText(/limite de 4 MiB/)).toBeInTheDocument()
     expect(fetchWithAuth).not.toHaveBeenCalled()
   })
   it('apresenta erros controlados da API', async () => {

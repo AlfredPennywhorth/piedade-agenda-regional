@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { zipSync, strToU8 } from 'fflate'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
-import { lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
+import { ErroLeituraAgenda2027Xlsx, lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
 
 const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const rid = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -32,6 +32,16 @@ describe('leitor XLSX agenda 2027', () => {
   })
   it('rejeita fórmula mesmo com cache numérico', () => {
     expect(() => lerAgenda2027Xlsx(workbook(header + '<row r="5"><c r="A5"><f>1+1</f><v>2</v></c></row>'))).toThrow(/Fórmulas/)
+  })
+  it.each([
+    [workbook(header + '<row r="5"><c r="A5"><f>1+1</f><v>2</v></c></row>'), 'Fórmulas não permitidas na aba Agenda 2027'],
+    [workbook(undefined, {'xl/workbook.xml':'<workbook xmlns="' + ns + '"><sheets/></workbook>'}), 'Aba Agenda 2027 ausente ou duplicada'],
+    [workbook(undefined, {'xl/workbook.xml':'<workbook xmlns="' + ns + '"><workbookPr date1904="1"/><sheets/></workbook>'}), 'Sistema de datas 1904 não suportado'],
+    [workbook(header + '<row r="1005"/>'), 'Linha inválida, duplicada ou fora do limite'],
+  ] as const)('classifica diagnóstico previsto do leitor', (arquivo, mensagem) => {
+    const ler = () => lerAgenda2027Xlsx(arquivo)
+    expect(ler).toThrow(ErroLeituraAgenda2027Xlsx)
+    expect(ler).toThrow(mensagem)
   })
   it('rejeita referências externas', () => {
     expect(() => lerAgenda2027Xlsx(workbook(undefined, { '_rels/.rels': '<Relationships xmlns="' + rel + '"><Relationship TargetMode="External" Target="https://example.com"/></Relationships>' }))).toThrow(/externas/)

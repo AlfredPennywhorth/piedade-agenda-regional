@@ -13,6 +13,19 @@ export const CABECALHO_AGENDA_2027 = [
 ] as const
 
 export const LIMITE_LINHAS_AGENDA_2027 = 1000
+export const LIMITE_TEXTO_TOTAL_AGENDA_2027 = 2 * 1024 * 1024
+
+// Mesmo orçamento em unidades UTF-16 para cliente e servidor; inclui cabeçalho.
+export function excedeLimiteTextoAgenda2027(cabecalho: readonly Celula[], linhas: readonly (readonly Celula[])[]) {
+  let total = 0
+  for (const linha of [cabecalho, ...linhas]) {
+    for (const celula of linha) {
+      if (typeof celula === 'string') total += celula.length
+      if (total > LIMITE_TEXTO_TOTAL_AGENDA_2027) return true
+    }
+  }
+  return false
+}
 const escopos = ['REGIONAL', 'ADMINISTRACAO', 'SETOR', 'CASA', 'GRUPO_TRABALHO']
 const dias = ['DOMINGO', 'SEGUNDA', 'TERCA', 'QUARTA', 'QUINTA', 'SEXTA', 'SABADO']
 const diaMs = 86400000

@@ -1,13 +1,12 @@
-import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, validarLinhasAgenda2027 } from '@piedade/shared'
+import { CABECALHO_AGENDA_2027, LIMITE_LINHAS_AGENDA_2027, excedeLimiteTextoAgenda2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { resolverRegistroAgenda2027, type ContextoResolucao } from './importacao-agenda-resolver'
-import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
+import { expandirImportacao, detectarAchadosImportacao, LIMITE_OCORRENCIAS_IMPORTACAO, LimitePublicoImportacao, SerieSemOcorrencias, type OcorrenciaImportacao } from './importacao-agenda-conflitos'
 
 import { projetarDestinatariosImportacao } from './importacao-agenda-elegibilidade'
 
 type Resolvido = NonNullable<ReturnType<typeof resolverRegistroAgenda2027>['registro']>
 
 type Celula = string | number | null
-const LIMITE_TEXTO_TOTAL = 2 * 1024 * 1024
 
 // Somente dados de células. Nenhuma permissão, ID resolvido ou projeção
 // de público recebida do cliente é aceita como contexto de confiança.
@@ -19,18 +18,17 @@ export function validarEntradaPrevia(entrada: unknown): { cabecalho: Celula[]; l
   const largura = CABECALHO_AGENDA_2027.length
   if (!Array.isArray(cabecalho) || cabecalho.length !== largura ||
       !Array.isArray(linhas) || linhas.length > LIMITE_LINHAS_AGENDA_2027) throw new Error('Dimensões de importação inválidas')
-  let total = 0
   function linha(v: unknown): Celula[] {
     if (!Array.isArray(v) || v.length > largura) throw new Error('Linha de importação inválida')
     return Array.from(v, (c: unknown) => {
       if (c === null || (typeof c === 'number' && Number.isFinite(c))) return c
       if (typeof c !== 'string' || c.length > 10000) throw new Error('Célula de importação inválida')
-      total += c.length
-      if (total > LIMITE_TEXTO_TOTAL) throw new Error('Limite de texto da importação excedido')
       return c
     })
   }
-  return { cabecalho: linha(cabecalho), linhas: linhas.map(linha) }
+  const resultado = { cabecalho: linha(cabecalho), linhas: linhas.map(linha) }
+  if (excedeLimiteTextoAgenda2027(resultado.cabecalho, resultado.linhas)) throw new Error('Limite de texto da importação excedido')
+  return resultado
 }
 
 // Serviço puro, não é uma rota HTTP. O chamador autenticado deverá construir
@@ -64,15 +62,17 @@ export async function prepararPreviaAgenda2027ComPublico(db: any, entrada: unkno
   let total = 0
   for (const r of dados.resolvidos) {
     if (r.convocacao) {
+      let publico: string[]
       try {
-        const publico = await projetarDestinatariosImportacao(db, r.payload, r.convocacao.funcaoIds)
-        if (total + publico.length > 100000) throw new Error('Limite de público')
-        total += publico.length
-        publicos.set(r.linha, publico)
+        publico = await projetarDestinatariosImportacao(db, r.payload, r.convocacao.funcaoIds)
       } catch {
         dados.erros.push({ linha: r.linha, campo: 'Funções convocadas', mensagem: 'Não foi possível projetar os destinatários elegíveis' })
         continue
       }
+      // O orçamento agregado é do lote inteiro, não um erro localizado.
+      if (total + publico.length > 100000) throw new LimitePublicoImportacao()
+      total += publico.length
+      publicos.set(r.linha, publico)
     }
     validos.push(r)
   }

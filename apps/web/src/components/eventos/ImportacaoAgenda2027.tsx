@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { validarLinhasAgenda2027 } from '@piedade/shared'
+import { excedeLimiteTextoAgenda2027, validarLinhasAgenda2027 } from '@piedade/shared'
 import { ApiError, fetchWithAuth } from '../../api/apiClient'
-import { extrairCelulasAgenda2027Xlsx } from '../../services/importacao-agenda-xlsx'
+import { ErroLeituraAgenda2027Xlsx, extrairCelulasAgenda2027Xlsx } from '../../services/importacao-agenda-xlsx'
 
 type Erro = { linha: number; campo: string; mensagem: string }
 type Achado = { linha: number; outraLinha: number | null; tipo: 'DUPLICIDADE' | 'OCUPACAO_LOCAL' | 'SOBREPOSICAO' | 'PROXIMIDADE'; inicioEm: string }
@@ -55,6 +55,10 @@ export function ImportacaoAgenda2027() {
         setErro('A planilha não contém reuniões para analisar.')
         return
       }
+      if (excedeLimiteTextoAgenda2027(entrada.cabecalho, entrada.linhas)) {
+        setErro('Limite de texto da importação excedido (2 MiB). Divida a planilha.')
+        return
+      }
       const body = JSON.stringify(entrada)
       if (new TextEncoder().encode(body).length > 4 * 1024 * 1024) {
         setErro('Entrada excede o limite de 4 MiB. Divida a planilha.')
@@ -68,7 +72,8 @@ export function ImportacaoAgenda2027() {
       setErros(resultado.erros)
     } catch (e) {
       if (controller.signal.aborted) return
-      if (e instanceof ApiError && Array.isArray(e.body?.erros)) setErros(e.body.erros)
+      if (e instanceof ErroLeituraAgenda2027Xlsx) setErro(e.message)
+      else if (e instanceof ApiError && Array.isArray(e.body?.erros)) setErros(e.body.erros)
       else if (e instanceof ApiError && e.body?.code === 'LIMITE_PUBLICO_IMPORTACAO') setErro('Limite de análise de público excedido. Divida a planilha e analise novamente.')
       else setErro('Não foi possível analisar a planilha. Verifique o formato, os limites e sua sessão.')
     } finally {

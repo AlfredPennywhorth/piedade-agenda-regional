@@ -68,6 +68,14 @@ describe('pré-validação da importação Agenda 2027', () => {
     expect(() => validarEntradaPrevia({ ...entrada(), linhas: Array.from({ length: 1001 }, () => []) })).toThrow(/Dimensões/)
     expect(() => validarEntradaPrevia({ ...entrada(), linhas: [Array(30).fill(null)] })).toThrow(/Linha/)
   })
+  it('aceita exatamente 2 MiB contando cabeçalho e rejeita a primeira unidade excedente', () => {
+    const payload = entrada()
+    const restante = 2*1024*1024 - payload.cabecalho.reduce((n,c)=>n+c.length,0)
+    const linhas = Array.from({length:Math.ceil(restante/10000)}, (_,i)=>['a'.repeat(Math.min(10000,restante-i*10000))])
+    expect(validarEntradaPrevia({...payload, linhas}).linhas).toEqual(linhas)
+    linhas.push(['a'])
+    expect(()=>validarEntradaPrevia({...payload,linhas})).toThrow(/Limite de texto/)
+  })
   it('limita texto agregado mesmo quando cada célula é válida', () => {
     expect(() => validarEntradaPrevia({ ...entrada(), linhas: Array.from({ length: 8 }, () => Array(29).fill('a'.repeat(10000))) })).toThrow(/Limite de texto/)
   })

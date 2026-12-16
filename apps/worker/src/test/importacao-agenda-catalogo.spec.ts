@@ -74,6 +74,51 @@ describe('catálogo institucional de importação', () => {
       expect(spy).toHaveBeenCalledTimes(1)
     } finally { spy.mockRestore() }
   })
+  it('aceita 100000 destinatários projetados e rejeita integralmente o primeiro excedente pela rota real', async () => {
+    const casa = id(60), funcao = id(61), extra = id(62)
+    const snapshot = () => ['eventos','series_recorrencia','convocacoes','convocacao_destinatarios'].map(t =>
+      sqlite.prepare('SELECT count(*) AS n FROM ' + t).get())
+    const semGravacao = snapshot()
+    try {
+      sqlite.transaction(() => {
+        sqlite.prepare('INSERT INTO casas (id,setor_id,nome) VALUES (?,?,?)').run(casa,id(3),'Casa limite')
+        sqlite.prepare('INSERT INTO funcoes (id,nome,codigo) VALUES (?,?,?),(?,?,?)').run(funcao,'Função limite','IMP_LIMITE',extra,'Função extra','IMP_EXTRA')
+        const inserirMembro = sqlite.prepare('INSERT INTO membros (id,nome,casa_id) VALUES (?,?,?)')
+        const vincular = sqlite.prepare('INSERT INTO vinculos_funcionais (id,membro_id,funcao_id,setor_id) VALUES (?,?,?,?)')
+        for (let i=0;i<10000;i++) {
+          inserirMembro.run('imp-limite-membro-'+i,'Membro fictício '+i,casa)
+          vincular.run('imp-limite-vinculo-'+i,'imp-limite-membro-'+i,funcao,id(3))
+        }
+        vincular.run('imp-limite-extra','imp-limite-membro-0',extra,id(3))
+      })()
+      const payload=entrada()
+      payload.linhas=Array.from({length:10},(_,i)=>{
+        const linha=[...payload.linhas[0]]
+        linha[1]=String(i+1).padStart(2,'0')+'/02/2027'
+        linha[13]='IMP_LIMITE'
+        linha[28]='LIMITE-'+i
+        return linha
+      })
+      const enviar=()=>app.request('/importacao/previa',mesclarAutorizacao(token,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}))
+      const exato=await enviar()
+      expect(exato.status).toBe(200)
+      const previa=await exato.json()
+      expect(previa).toMatchObject({erros:[],totalOcorrencias:10,linhasValidas:expect.arrayContaining([{linha:14,tipo:'EVENTO',possuiConvocacao:true}]),confirmacaoDisponivel:false})
+      expect(JSON.stringify(previa)).not.toContain('imp-limite-membro-')
+      const ultima=[...payload.linhas[0]]
+      ultima[1]='11/02/2027'; ultima[13]='IMP_EXTRA'; ultima[28]='LIMITE-EXTRA'
+      payload.linhas.push(ultima)
+      const excedente=await enviar()
+      expect(excedente.status).toBe(400)
+      expect(await excedente.json()).toEqual({error:'Limite de análise de público excedido; divida a importação',code:'LIMITE_PUBLICO_IMPORTACAO',confirmacaoDisponivel:false})
+      expect(snapshot()).toEqual(semGravacao)
+    } finally {
+      sqlite.prepare('DELETE FROM vinculos_funcionais WHERE funcao_id IN (?,?)').run(funcao,extra)
+      sqlite.prepare('DELETE FROM membros WHERE casa_id=?').run(casa)
+      sqlite.prepare('DELETE FROM funcoes WHERE id IN (?,?)').run(funcao,extra)
+      sqlite.prepare('DELETE FROM casas WHERE id=?').run(casa)
+    }
+  }, 30000)
   it.each([['Setor 3','Local 8',true],['Setor 6','Local 9',false]] as const)('normaliza escopo sem ampliar autorização: %s',async (setor,local,permitido) => {
     const payload = entrada(setor,local)
     payload.linhas[0][8] = ' SETOR '

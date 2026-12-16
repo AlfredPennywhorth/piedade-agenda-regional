@@ -10,7 +10,10 @@ const REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const RID = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 type Cell = string | number | null
 
-function fail(message: string): never { throw new Error(message) }
+// Apenas falhas previstas do leitor recebem mensagens exibíveis na interface.
+export class ErroLeituraAgenda2027Xlsx extends Error {}
+
+function fail(message: string): never { throw new ErroLeituraAgenda2027Xlsx(message) }
 
 function xml(bytes: Uint8Array, ns: string, root: string): Element {
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
