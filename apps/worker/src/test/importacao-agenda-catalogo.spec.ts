@@ -60,7 +60,7 @@ describe('catálogo institucional de importação', () => {
       inserir.run(particular,'Legado particular',null,null,membroId,1)
       inserir.run(incompleto,'Escopo incompleto','SETOR',null,null,1)
       inserir.run(inativo,'Legado inativo',null,null,null,0)
-      sqlite.prepare('INSERT INTO espacos_local (id,local_id,nome,proprietario_membro_id) VALUES (?,?,?,?),(?,?,?,?)').run(sala,legado,'Sala legado',null,salaParticular,legado,'Sala particular',membroId)
+      sqlite.prepare('INSERT INTO espacos_local (id,local_id,nome,proprietario_membro_id) VALUES (?,?,?,?),(?,?,?,?)').run(sala,legado,'Sala legado',null,salaParticular,particular,'Sala particular',membroId)
       const ctx=await carregarCatalogoImportacao(db,membroId,[{tipo:'SETOR',valor:'Setor 3'}])
       const permitido=(identificador:string)=>ctx.catalogo.some(r=>r.id===identificador && ctx.podeUsarReferencia(r))
       expect(permitido(legado)).toBe(true)
