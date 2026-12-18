@@ -1,0 +1,49 @@
+name: Auditoria isolada 494 PR 499
+on:
+  push:
+    branches: ['lab/audit-494-pr499-20261217']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 573054b665f2f9602ee94358d912343aba4d6c70
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Conferir SHA e instalar com lockfile congelado
+        run: |
+          test "$(git rev-parse HEAD)" = "573054b665f2f9602ee94358d912343aba4d6c70"
+          pnpm install --frozen-lockfile
+          pnpm -r list --prod --depth=0
+      - name: Auditoria de produção da candidata
+        run: pnpm audit --prod
+      - name: Regressões isoladas de segurança e PATCH
+        if: always()
+        run: |
+          pnpm --filter @piedade/shared exec vitest run src/test/partial-update-defaults.spec.ts
+          pnpm --filter @piedade/worker exec vitest run src/test/database-errors.spec.ts src/test/funcoes.spec.ts src/test/rsvp.spec.ts src/test/series-recorrencia.spec.ts
+          git diff --exit-code -- pnpm-lock.yaml
+      - uses: actions/checkout@v4
+        if: always()
+        with:
+          ref: f6e565f286b45af5a25efd634265e467dd2cae0a
+          persist-credentials: false
+          path: baseline
+      - name: Comparar auditoria com main original
+        if: always()
+        working-directory: baseline
+        run: |
+          test "$(git rev-parse HEAD)" = "f6e565f286b45af5a25efd634265e467dd2cae0a"
+          status=0
+          pnpm audit --prod --json > "$RUNNER_TEMP/baseline.json" || status=$?
+          node -e 'const a = require(process.argv[1]); if (!a.metadata?.vulnerabilities || a.error) throw Error("auditoria de base inválida"); console.log(a.metadata.vulnerabilities); for(const item of Object.values(a.advisories ?? {})) console.log(item.module_name, item.severity, item.github_advisory_id, item.url)' "$RUNNER_TEMP/baseline.json"
+          echo "Código de saída de main para comparação: $status"
