@@ -79,6 +79,9 @@ jobs:
       - name: Include Stitch homologation references (Beta only)
         run: node tools/homologacao-stitch/build.mjs
 
+      - name: Preparar fallback SPA nativo Pages Beta sem catch-all
+        run: node scripts/release-integrity.mjs prepare-beta apps/web/dist
+
       - name: Gerar manifesto da build Beta
         run: node scripts/release-integrity.mjs stamp apps/web/dist "$GITHUB_SHA" beta
 
