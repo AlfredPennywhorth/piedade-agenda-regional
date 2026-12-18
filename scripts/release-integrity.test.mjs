@@ -31,8 +31,8 @@ test('stamp deterministic, verify same SHA and environment', () => fixture(async
   assert.deepEqual(first, second)
   assert.equal(await readFile(join(dir, MANIFEST), 'utf8'), snapshot)
   assert.equal((await verifyLocal(dir, sha, 'beta')).files.length, 2)
-  assert.rejects(verifyLocal(dir, 'b'.repeat(40), 'beta'), /divergente/)
-  assert.rejects(verifyLocal(dir, sha, 'production'), /divergente/)
+  await assert.rejects(verifyLocal(dir, 'b'.repeat(40), 'beta'), /divergente/)
+  await assert.rejects(verifyLocal(dir, sha, 'production'), /divergente/)
 }))
 test('modified or missing asset fails closed', () => fixture(async dir => {
   await stamp(dir, sha, 'beta')
