@@ -96,7 +96,17 @@ jobs:
           --commit-message="Beta ${{ github.sha }}"
 
       - name: Verificar artefatos efetivamente servidos por Pages Beta
-        run: node scripts/release-integrity.mjs verify-remote https://beta.piedade-agenda-regional.pages.dev apps/web/dist "$GITHUB_SHA" beta
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tentativa in 1 2 3 4 5; do
+            if node scripts/release-integrity.mjs verify-remote https://beta.piedade-agenda-regional.pages.dev apps/web/dist "$GITHUB_SHA" beta; then
+              exit 0
+            fi
+            if [ "$tentativa" -lt 5 ]; then sleep 5; fi
+          done
+          echo "::error::Pages Beta nao corresponde aos artefatos do SHA aprovado."
+          exit 1
 
       - name: Show Beta URLs
         shell: bash
