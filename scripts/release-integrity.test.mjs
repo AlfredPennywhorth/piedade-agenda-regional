@@ -1,0 +1,69 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { stamp, verifyLocal, verifyRemote, MANIFEST } from './release-integrity.mjs'
+
+const sha = 'a'.repeat(40)
+async function fixture(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'sre-01-'))
+  try {
+    await mkdir(join(dir, 'assets'))
+    await writeFile(join(dir, 'index.html'), '<html>ok</html>')
+    await writeFile(join(dir, 'assets', 'app.js'), 'console.log("ok")')
+    return await fn(dir)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+function fakeFetcher(files) {
+  return async url => {
+    const u = new URL(url)
+    const value = files.get(u.pathname.slice(1))
+    return value === undefined ? new Response('not found', { status: 404 }) : new Response(value)
+  }
+}
+test('stamp deterministic, verify same SHA and environment', () => fixture(async dir => {
+  const first = await stamp(dir, sha, 'beta')
+  const snapshot = await readFile(join(dir, MANIFEST), 'utf8')
+  const second = await stamp(dir, sha, 'beta')
+  assert.deepEqual(first, second)
+  assert.equal(await readFile(join(dir, MANIFEST), 'utf8'), snapshot)
+  assert.equal((await verifyLocal(dir, sha, 'beta')).files.length, 2)
+  assert.rejects(verifyLocal(dir, 'b'.repeat(40), 'beta'), /divergente/)
+  assert.rejects(verifyLocal(dir, sha, 'production'), /divergente/)
+}))
+test('modified or missing asset fails closed', () => fixture(async dir => {
+  await stamp(dir, sha, 'beta')
+  await writeFile(join(dir, 'assets', 'app.js'), 'tampered')
+  await assert.rejects(verifyLocal(dir, sha, 'beta'), /divergente/)
+}))
+test('malformed SHA, environment, missing index and symlink fail', () => fixture(async dir => {
+  await assert.rejects(stamp(dir, 'a'.repeat(39), 'beta'), /SHA/)
+  await assert.rejects(stamp(dir, sha, 'staging'), /Ambiente/)
+  await symlink(join(dir, 'index.html'), join(dir, 'assets', 'linked.html'))
+  await assert.rejects(stamp(dir, sha, 'beta'), /Symlink/)
+}))
+test('remote verification validates manifest and every published file', () => fixture(async dir => {
+  const manifest = await stamp(dir, sha, 'beta')
+  const files = new Map()
+  files.set(MANIFEST, JSON.stringify(manifest))
+  for (const entry of manifest.files) files.set(entry.path, await readFile(join(dir, entry.path)))
+  const fetcher = fakeFetcher(files)
+  assert.deepEqual(await verifyRemote('https://beta.example.org', manifest, fetcher), {
+    sha, environment: 'beta', checkedFiles: 2,
+  })
+  files.set('assets/app.js', 'altered')
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, fetcher), /divergente/)
+  files.set('assets/app.js', await readFile(join(dir, 'assets', 'app.js')))
+  files.set(MANIFEST, JSON.stringify({ ...manifest, sha: 'b'.repeat(40) }))
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, fetcher), /Manifesto remoto/)
+}))
+test('remote network failure, missing file and unsafe origin fail closed', () => fixture(async dir => {
+  const manifest = await stamp(dir, sha, 'beta')
+  await assert.rejects(verifyRemote('http://localhost:8787', manifest, fakeFetcher(new Map())), /HTTPS/)
+  await assert.rejects(verifyRemote('https://beta.example.org/path', manifest, fakeFetcher(new Map())), /HTTPS/)
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, fakeFetcher(new Map())), /HTTP 404/)
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, async () => { throw new Error('offline') }), /offline/)
+}))
