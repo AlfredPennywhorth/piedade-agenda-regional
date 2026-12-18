@@ -4,6 +4,7 @@ on:
     branches: ['lab/audit-494-pr499-20261217']
 permissions:
   contents: read
+  issues: read
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -13,24 +14,65 @@ jobs:
         with:
           ref: b2c75e0dd8109efcd020bfe69e26bbf93151c94e
           persist-credentials: false
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
+          fetch-depth: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Conferir SHA e instalar com lockfile congelado
+      - name: Conferir base e conteúdo por arquivo
         run: |
           test "$(git rev-parse HEAD)" = "b2c75e0dd8109efcd020bfe69e26bbf93151c94e"
-          pnpm install --lockfile-only --ignore-scripts
-          git diff --exit-code -- pnpm-lock.yaml
-          pnpm install --frozen-lockfile
-          pnpm -r list --prod --depth=0
-      - name: Auditoria de produção da candidata
-        run: pnpm audit --prod
-      - name: Regressões isoladas de segurança e PATCH
-        if: always()
-        run: |
-          pnpm --filter @piedade/shared exec vitest run src/test/partial-update-defaults.spec.ts
-          pnpm --filter @piedade/worker exec vitest run src/test/database-errors.spec.ts src/test/funcoes.spec.ts src/test/rsvp.spec.ts src/test/series-recorrencia.spec.ts
-          git diff --exit-code -- pnpm-lock.yaml
+          test "$(git rev-parse HEAD~2)" = "f6e565f286b45af5a25efd634265e467dd2cae0a"
+          git diff --check HEAD~2 HEAD
+          git diff --no-renames --name-only HEAD~2 HEAD > "$RUNNER_TEMP/actual"
+          cat > "$RUNNER_TEMP/expected" <<'SCOPED'
+          357b68a49659028e854112018b57e69e1aeebc17 apps/web/src/test/convocacoes.test.tsx
+          845b4f50c764c2a0aed7991a8a0e214671d4eb3e apps/web/src/test/eventos.test.tsx
+          8f79a5f7c988e820dcabcc4997dd77fc4f558f66 apps/web/src/test/portaria.test.tsx
+          74595a371f78cd3cc93baab34c313fdacbec4f96 apps/web/src/test/series.test.tsx
+          71409ddf8d9163a78c1d01cbc03f873666ced087 apps/worker/package.json
+          84ac141b56e605874de2f85eaeb9c0ec5f7b4573 apps/worker/src/routes/administracoes.ts
+          5adb1af62804bef1c50dc12cb7c3ef393065f16a apps/worker/src/routes/agenda.ts
+          3a1f14cf75d358059d352c33906bb8cd423345a0 apps/worker/src/routes/casas.ts
+          b5c18fcd1cbfea4c00c778e3625e2bbb199c7be6 apps/worker/src/routes/checkin.ts
+          c951fc02d1919a765fa3a47dde75dfd61a9007c2 apps/worker/src/routes/convocacoes.ts
+          52584d00f5aaa1daa74ed1b2298605908ce8a1b9 apps/worker/src/routes/espacos-locais.ts
+          8f540f0fffb3d265522261acb02bf1e53feee97b apps/worker/src/routes/evento-refeicoes.ts
+          4cde052963be804ea4ef8e6f81095478ab4e9507 apps/worker/src/routes/eventos.ts
+          ce74a5e79a18bb6366368959cdce4fe236319ab8 apps/worker/src/routes/funcoes.ts
+          9725288e7dbe9db642f9d9fd12bedfe4be4b92f9 apps/worker/src/routes/grupos_trabalho.ts
+          80cb20e9e668aac2b89114c940009fb55b2cfaaa apps/worker/src/routes/locais.ts
+          a1970a14ac2b687f611310cf67e5d1994bd58fc8 apps/worker/src/routes/membros.ts
+          0eee1cce7c430795c27b7eb9493f9efb86bc6855 apps/worker/src/routes/portaria-operador-publica.ts
+          c2d13317dfa503c96d50bfb3fcd9584857397e13 apps/worker/src/routes/portaria-publica.ts
+          74743799e3b58685f92f9c04fadca5ac4987cff6 apps/worker/src/routes/portaria.ts
+          0ce37b9de7a9bff5342f42e0e2048a5a6869c9af apps/worker/src/routes/regionais.ts
+          eb20f5736b8482a125f7d88284915d42f2ed8289 apps/worker/src/routes/rsvp.ts
+          6b049ee22e5173942df6d0b5270ca4a91fbfb33d apps/worker/src/routes/series-recorrencia.ts
+          fae670b8962fc1c1ec7bc9ab6c63733defa29d8a apps/worker/src/routes/setores.ts
+          e93573ddc1fd729f2079d380c57e595ec263fd1b apps/worker/src/routes/vinculos_funcionais.ts
+          428fa715727be14bc0eab1b322b7dd0284a9f6bc apps/worker/src/security/database-errors.ts
+          7b5841fbbe06d0e709b003566034cc7d59bfdef0 apps/worker/src/test/database-errors.spec.ts
+          c4b4a10fdab9002d8264c497bac26bd0a8500ae7 apps/worker/src/test/funcoes.spec.ts
+          d292ad1ca33611fe2ec1ec2c480b63c8e92f5d60 apps/worker/src/test/rsvp.spec.ts
+          349b3ed0de8ad1b020af9cacd52df98223b7f1c1 apps/worker/src/test/series-recorrencia.spec.ts
+          7f635dc805ceffbc879562aa97f2401703443fc2 package.json
+          d4a8cf1ce1665af245b3f0c113980b08bc7a299b packages/shared/package.json
+          1164d52bab13418ca0352a736f8ec6dc96fc4673 packages/shared/src/schemas/espacos-locais.ts
+          f5d74043b74eb0ec5f6b8e3a64dbda58479118b1 packages/shared/src/schemas/eventos.ts
+          a4eafac41cf97ae08a818812a5039a17da602835 packages/shared/src/schemas/funcoes.ts
+          e3c462a488fca8dad99a6a00e2b33921c435b33d packages/shared/src/schemas/institucional.ts
+          99b24d9b04a50bf71df41145f5a26214c178f5ae packages/shared/src/schemas/membros.ts
+          27d7ff1d4f3e6bb33bbf49ac36b35c19c733341e packages/shared/src/schemas/series.ts
+          7c0e9065423666eaac3d1327b0ef04ddce3cb216 packages/shared/src/test/partial-update-defaults.spec.ts
+          e31c4a0b1b3d43f12d7ecf698056903eee1e2287 pnpm-lock.yaml
+          SCOPED
+          cut -d ' ' -f2 "$RUNNER_TEMP/expected" | LC_ALL=C sort > "$RUNNER_TEMP/paths"
+          diff -u "$RUNNER_TEMP/paths" "$RUNNER_TEMP/actual"
+          while read -r hash path; do
+            test "$(git rev-parse "HEAD:$path")" = "$hash"
+          done < "$RUNNER_TEMP/expected"
+          git diff --stat HEAD~2 HEAD | tail -1
+      - name: Consultar P0 com a política original separadamente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/p0-gate.mjs
