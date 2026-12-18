@@ -10,6 +10,7 @@ Estado: proposta em PR para develop. Nenhum merge, deploy ou consulta D1 autoriz
 - Apos um deploy Beta autorizado separadamente, o workflow compara o manifesto e o conteudo de cada arquivo servido pela URL Beta. Resposta ausente, divergente ou HTTP nao bem-sucedida causa falha do job, mas nao reverte um deploy ja realizado. A verificacao admite ate cinco tentativas com intervalos de cinco segundos para propagacao; divergencia persistente bloqueia o job.
 - O arquivo JSON expoe apenas SHA de commit, ambiente, caminhos publicos de build, tamanhos e hashes; nunca segredos ou dados de usuarios.
 - Arquivos de controle _headers e _redirects sao consumidos pelo Cloudflare Pages e nao sao expostos como ativos HTTP; por isso nao integram a lista de hashes de arquivos servidos.
+- Arquivos HTML sao conferidos pelas URLs canonicas de Pages (index.html em /; caminhos /nome.html em /nome; subdiretorios /nome/index.html em /nome/), mantendo redirects bloqueados para impedir desvio de origem.
 - O manifesto contem informacoes de proveniencia, mas NAO e atestado criptografico assinado. Os hashes verificam igualdade de bytes, nao identidade do operador.
 - O SHA do Worker nao esta incluido: o endpoint /health atual nao expoe SHA de build. A paridade Worker/Pages/D1 e um gate futuro, que depende de identidade verificavel do Worker sem dados sensiveis. Nao afirmar paridade completa a partir da verificacao Pages.
 - Nenhum workflow de producao, API, LGPD, regra de negocio, D1, merge ou deploy esta alterado nesta PR.
