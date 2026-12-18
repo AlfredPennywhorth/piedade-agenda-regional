@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { stamp, verifyLocal, verifyRemote, MANIFEST } from './release-integrity.mjs'
+import { stamp, verifyLocal, verifyRemote, preparePagesBeta, MANIFEST } from './release-integrity.mjs'
 
 const sha = 'a'.repeat(40)
 async function fixture(fn) {
@@ -102,4 +102,46 @@ test('canonical Pages HTML paths are verified without following redirects', () =
   assert.deepEqual(paths, ['/release-integrity.json', '/assets/app.js', '/contact', '/guide/', '/'])
   canonical.set('contact', '<html>wrong</html>')
   await assert.rejects(verifyRemote('https://beta.example.org', manifest, fetched), /divergente/)
+}))
+
+test('prepare Beta build removes only the known SPA catch-all before stamping', () => fixture(async dir => {
+  await writeFile(join(dir, '_redirects'), '/* /index.html 200\n')
+  const result = await preparePagesBeta(dir)
+  assert.deepEqual(result, { spaFallback: 'cloudflare-pages-default', removedCatchAll: true })
+  await assert.rejects(readFile(join(dir, '_redirects'), 'utf8'), /ENOENT/)
+  await stamp(dir, sha, 'beta')
+  await verifyLocal(dir, sha, 'beta')
+}))
+test('prepare Beta build fails closed for unknown rules and a root 404', () => fixture(async dir => {
+  await writeFile(join(dir, '_redirects'), '/old /new 301\n')
+  await assert.rejects(preparePagesBeta(dir), /inesperadas/)
+  assert.equal(await readFile(join(dir, '_redirects'), 'utf8'), '/old /new 301\n')
+  await writeFile(join(dir, '_redirects'), '/* /index.html 200\n')
+  await writeFile(join(dir, '404.html'), '<html>custom not found</html>')
+  await assert.rejects(preparePagesBeta(dir), /404.html raiz/)
+  assert.equal(await readFile(join(dir, '_redirects'), 'utf8'), '/* /index.html 200\n')
+}))
+test('catch-all rewrite would prevent manifest retrieval; preparation restores direct assets', () => fixture(async dir => {
+  await writeFile(join(dir, '_redirects'), '/* /index.html 200\n')
+  const manifest = await stamp(dir, sha, 'beta')
+  const fetcher = async (url, options) => {
+    assert.equal(options.redirect, 'error')
+    const u = new URL(url)
+    let bytes
+    try {
+      const rule = await readFile(join(dir, '_redirects'), 'utf8')
+      if (rule.trim() === '/* /index.html 200') bytes = await readFile(join(dir, 'index.html'))
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    if (!bytes) {
+      const path = u.pathname === '/' ? 'index.html' : u.pathname.slice(1)
+      bytes = await readFile(join(dir, path))
+    }
+    return new Response(bytes)
+  }
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, fetcher), /Unexpected token|not valid JSON|JSON/)
+  await preparePagesBeta(dir)
+  const result = await verifyRemote('https://beta.example.org', manifest, fetcher)
+  assert.equal(result.checkedFiles, 2)
 }))
