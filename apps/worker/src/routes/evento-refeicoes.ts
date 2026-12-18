@@ -1,3 +1,4 @@
+import { erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and } from 'drizzle-orm'
 import { eventos, eventoRefeicoes } from '../db/schema'
@@ -92,7 +93,7 @@ eventoRefeicoesRouter.post('/:eventoId/refeicoes', async (c) => {
       return c.json(result, 201)
     }
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -146,6 +147,6 @@ eventoRefeicoesRouter.patch('/:eventoId/refeicoes/:refeicaoId', async (c) => {
       
     return c.json(updated)
   } catch (err: any) {
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

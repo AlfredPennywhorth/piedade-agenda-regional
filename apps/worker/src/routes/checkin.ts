@@ -1,3 +1,4 @@
+import { erroContem, erroPublico, causaErro } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, sql } from 'drizzle-orm'
 import { checkins, convocacaoDestinatarios, convocacoes, eventos } from '../db/schema'
@@ -123,7 +124,7 @@ checkinRouter.post('/qr', async (c) => {
     if (err.issues) {
       return c.json({ error: 'Payload inválido', details: err.issues }, 400)
     }
-    const mensagem = err instanceof Error ? err.message : String(err)
+    const mensagem = causaErro(err)
     if (mensagem.includes('check_checkin_forma')) return c.json({ error: 'Convocado fora do Ponto de Atendimento desta reunião', code: 'DESTINATARIO_FORA_DO_PONTO' }, 403)
     if (mensagem.includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     if (
@@ -246,7 +247,7 @@ checkinRouter.post('/manual', async (c) => {
     if (err.issues) {
       return c.json({ error: 'Payload inválido', details: err.issues }, 400)
     }
-    const mensagem = err instanceof Error ? err.message : String(err)
+    const mensagem = causaErro(err)
     if (mensagem.includes('check_checkin_forma')) return c.json({ error: 'Convocado fora do Ponto de Atendimento desta reunião', code: 'DESTINATARIO_FORA_DO_PONTO' }, 403)
     if (mensagem.includes('PORTARIA_EVENTO_INCOMPATIVEL')) return c.json({ error: 'Portaria indisponível para este evento', code: 'PORTARIA_INDISPONIVEL' }, 409)
     if (
@@ -335,13 +336,13 @@ checkinRouter.post('/:checkinId/retificar', async (c) => {
 
     return c.json({ success: true, message: 'Check-in retificado com sucesso' }, 200)
   } catch (err: unknown) {
-    if (err instanceof Error && err.message.includes('check_checkin_status')) {
+    if (erroContem(err, 'check_checkin_status')) {
       return c.json({ error: 'Conflito: o check-in já foi retificado por outra operação.', code: 'CONFLICT' }, 409)
     }
     if (err && typeof err === 'object' && 'issues' in err) {
       return c.json({ error: 'Payload inválido', details: (err as { issues: unknown }).issues }, 400)
     }
-    return c.json({ error: err instanceof Error ? err.message : 'Erro ao retificar check-in' }, 400)
+    return c.json({ error: erroPublico(err, 'Erro ao retificar check-in') }, 400)
   }
 })
 

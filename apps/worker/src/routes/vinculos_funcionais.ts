@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, gt, inArray, sql } from 'drizzle-orm'
 import {
@@ -531,13 +532,13 @@ vinculosFuncionaisRouter.post('/', async (c) => {
     const result = await db.select().from(vinculosFuncionais).where(eq(vinculosFuncionais.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Membro, função ou escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Este vínculo já existe e está ativo neste escopo' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -686,12 +687,12 @@ vinculosFuncionaisRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(vinculosFuncionais).where(eq(vinculosFuncionais.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Membro, função ou escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Este vínculo já existe e está ativo neste escopo' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

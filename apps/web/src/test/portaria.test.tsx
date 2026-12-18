@@ -564,17 +564,17 @@ describe('PortariaView', () => {
       ]
     })
 
-    const mockEventos = { data: [{ id: '11111111-1111-1111-1111-111111111111', titulo: 'Evento de Teste', inicioEm: '2026-09-18T10:00:00Z', fimEm: '2026-09-18T12:00:00Z', modalidade: 'PRESENCIAL' }] }
+    const mockEventos = { data: [{ id: '11111111-1111-4111-8111-111111111111', titulo: 'Evento de Teste', inicioEm: '2026-09-18T10:00:00Z', fimEm: '2026-09-18T12:00:00Z', modalidade: 'PRESENCIAL' }] }
 
     describe('Retificação de Check-in', () => {
       it('exibe o botão Retificar check-in somente para participante com checkin ativo', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         const cards = screen.getAllByTestId(/row-/)
@@ -587,12 +587,12 @@ describe('PortariaView', () => {
 
       it('abre modal de retificação, mostra aviso LGPD e foca o textarea, cancela sem POST', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         const botaoRetificar = screen.getByRole('button', { name: 'Retificar check-in' })
@@ -620,12 +620,12 @@ describe('PortariaView', () => {
 
       it('fecha o modal com Escape e devolve foco ao acionador', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         const botaoRetificar = screen.getByRole('button', { name: 'Retificar check-in' })
@@ -643,12 +643,12 @@ describe('PortariaView', () => {
 
       it('impede submissão de motivo inválido exibindo alert local sem disparar POST', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         fireEvent.click(screen.getByText('Retificar check-in'))
@@ -664,7 +664,7 @@ describe('PortariaView', () => {
       it('sucesso no POST, recarrega participantes, fecha modal e mostra toast global', async () => {
         let isFirstCall = true
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) {
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) {
             if (isFirstCall) {
               isFirstCall = false
               return getMockParticipantes()
@@ -683,7 +683,7 @@ describe('PortariaView', () => {
 
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         fireEvent.click(screen.getByText('Retificar check-in'))
@@ -705,7 +705,7 @@ describe('PortariaView', () => {
 
       it('mantém o foco dentro do diálogo enquanto todos os controles estão desabilitados', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
 
@@ -716,7 +716,7 @@ describe('PortariaView', () => {
 
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         fireEvent.click(screen.getByRole('button', { name: 'Retificar check-in' }))
@@ -735,7 +735,7 @@ describe('PortariaView', () => {
 
       it('mantém loading impedindo duplo clique e mostra mensagem do ApiError ao receber erro (ex: 409)', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
 
@@ -745,7 +745,7 @@ describe('PortariaView', () => {
 
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         fireEvent.click(screen.getByText('Retificar check-in'))
@@ -771,7 +771,7 @@ describe('PortariaView', () => {
 
       it('trata erros 403 e 404', async () => {
         mockFetchWithAuth.mockImplementation(async (url) => {
-          if (url.includes('/eventos/11111111-1111-1111-1111-111111111111/participantes')) return getMockParticipantes()
+          if (url.includes('/eventos/11111111-1111-4111-8111-111111111111/participantes')) return getMockParticipantes()
           return mockEventos
         })
 
@@ -779,7 +779,7 @@ describe('PortariaView', () => {
 
         render(<PortariaView />)
         await flushPromises()
-        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-1111-1111-111111111111' } })
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: '11111111-1111-4111-8111-111111111111' } })
         await flushPromises()
 
         fireEvent.click(screen.getByText('Retificar check-in'))
