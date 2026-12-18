@@ -66,7 +66,13 @@ export async function verifyRemote(origin, localManifest, fetchFn = fetch) {
     throw new Error('Origem HTTPS sem caminho, credenciais ou query obrigatoria')
   }
   const request = async path => {
-    const url = new URL('/' + path, base)
+    // Cloudflare Pages serves HTML through canonical URLs, without a redirect.
+    // Keep redirects disabled so requests cannot escape the approved origin.
+    let servedPath = path
+    if (path === 'index.html') servedPath = ''
+    else if (path.endsWith('/index.html')) servedPath = path.slice(0, -'index.html'.length)
+    else if (path.endsWith('.html')) servedPath = path.slice(0, -'.html'.length)
+    const url = new URL('/' + servedPath, base)
     url.searchParams.set('integrity_sha', localManifest.sha)
     const response = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000) })
     if (!response.ok) throw new Error('Resposta HTTP ' + response.status + ' em ' + path)
