@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 573054b665f2f9602ee94358d912343aba4d6c70
+          ref: b2c75e0dd8109efcd020bfe69e26bbf93151c94e
           persist-credentials: false
       - uses: pnpm/action-setup@v4
         with:
@@ -19,16 +19,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: Gerar resolução restrita a semver pelo pnpm
+      - name: Conferir SHA e instalar com lockfile congelado
         run: |
-          pnpm --version
-          npm view semver@7.8.6 dist.integrity
-          npm view semver@6.3.2 dist.integrity
-          pnpm -r update semver --depth 50 --lockfile-only --ignore-scripts
-          git diff --stat
-          git diff -U1 -- pnpm-lock.yaml | head -300
-          git hash-object pnpm-lock.yaml
-      - name: Validar dependências
+          test "$(git rev-parse HEAD)" = "b2c75e0dd8109efcd020bfe69e26bbf93151c94e"
+          pnpm install --lockfile-only --ignore-scripts
+          git diff --exit-code -- pnpm-lock.yaml
+          pnpm install --frozen-lockfile
+          pnpm -r list --prod --depth=0
+      - name: Auditoria de produção da candidata
+        run: pnpm audit --prod
+      - name: Regressões isoladas de segurança e PATCH
+        if: always()
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm audit --prod
+          pnpm --filter @piedade/shared exec vitest run src/test/partial-update-defaults.spec.ts
+          pnpm --filter @piedade/worker exec vitest run src/test/database-errors.spec.ts src/test/funcoes.spec.ts src/test/rsvp.spec.ts src/test/series-recorrencia.spec.ts
+          git diff --exit-code -- pnpm-lock.yaml
