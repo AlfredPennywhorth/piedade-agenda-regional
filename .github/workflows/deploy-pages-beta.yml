@@ -40,7 +40,8 @@ jobs:
       - name: Verificar SHA do checkout
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
-        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "${EXPECTED_SHA,,}"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
