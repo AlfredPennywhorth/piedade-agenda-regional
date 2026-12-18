@@ -75,3 +75,30 @@ test('Cloudflare Pages control files are not mistaken for served assets', () => 
   assert.deepEqual(manifest.files.map(f => f.path), ['assets/app.js', 'index.html'])
   await verifyLocal(dir, sha, 'beta')
 }))
+
+test('canonical Pages HTML paths are verified without following redirects', () => fixture(async dir => {
+  await mkdir(join(dir, 'guide'))
+  await writeFile(join(dir, 'contact.html'), '<html>contact</html>')
+  await writeFile(join(dir, 'guide', 'index.html'), '<html>guide</html>')
+  const manifest = await stamp(dir, sha, 'beta')
+  const canonical = new Map([
+    ['release-integrity.json', JSON.stringify(manifest)],
+    ['/', await readFile(join(dir, 'index.html'))],
+    ['contact', await readFile(join(dir, 'contact.html'))],
+    ['guide/', await readFile(join(dir, 'guide', 'index.html'))],
+    ['assets/app.js', await readFile(join(dir, 'assets', 'app.js'))],
+  ])
+  const paths = []
+  const fetched = async (url, options) => {
+    const u = new URL(url)
+    const pathname = u.pathname.slice(1)
+    paths.push(u.pathname)
+    assert.equal(options.redirect, 'error')
+    const value = canonical.get(pathname || '/')
+    return value === undefined ? new Response('missing', { status: 404 }) : new Response(value)
+  }
+  assert.equal((await verifyRemote('https://beta.example.org', manifest, fetched)).checkedFiles, 4)
+  assert.deepEqual(paths, ['/release-integrity.json', '/assets/app.js', '/contact', '/guide/', '/'])
+  canonical.set('contact', '<html>wrong</html>')
+  await assert.rejects(verifyRemote('https://beta.example.org', manifest, fetched), /divergente/)
+}))
