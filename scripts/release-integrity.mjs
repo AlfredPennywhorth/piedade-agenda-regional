@@ -27,7 +27,8 @@ async function listFiles(root, folder = root) {
     if (status.isDirectory()) result.push(...await listFiles(root, absolute))
     else if (status.isFile()) {
       const pathname = relative(root, absolute).split(sep).join('/')
-      if (pathname !== MANIFEST) result.push(pathname)
+      // Cloudflare Pages consumes these control files; they are not public HTTP assets.
+      if (![MANIFEST, '_headers', '_redirects'].includes(pathname)) result.push(pathname)
     } else throw new Error('Tipo de arquivo nao suportado: ' + entry.name)
   }
   return result
