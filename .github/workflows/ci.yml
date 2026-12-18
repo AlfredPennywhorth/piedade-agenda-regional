@@ -79,6 +79,9 @@ jobs:
       - name: Help navigation on mobile and desktop
         run: pnpm --filter @piedade/web test:e2e
 
+      - name: Test release integrity policy (isolated, no network)
+        run: node --test scripts/release-integrity.test.mjs
+
       - name: Build
         run: pnpm build
 
