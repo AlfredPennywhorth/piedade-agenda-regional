@@ -20,7 +20,8 @@ async function fixture(fn) {
 function fakeFetcher(files) {
   return async url => {
     const u = new URL(url)
-    const value = files.get(u.pathname.slice(1))
+    const path = u.pathname === '/' ? 'index.html' : u.pathname.slice(1)
+    const value = files.get(path)
     return value === undefined ? new Response('not found', { status: 404 }) : new Response(value)
   }
 }
