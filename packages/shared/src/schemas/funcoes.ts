@@ -7,7 +7,7 @@ export const CreateFuncaoSchema = z.object({
   ativo: z.boolean().optional().default(true),
 })
 
-export const UpdateFuncaoSchema = CreateFuncaoSchema.partial()
+export const UpdateFuncaoSchema = CreateFuncaoSchema.partial().extend({ ativo: z.boolean().optional() })
 
 export type CreateFuncao = z.infer<typeof CreateFuncaoSchema>
 export type UpdateFuncao = z.infer<typeof UpdateFuncaoSchema>

@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, sql } from 'drizzle-orm'
 import { rsvp, convocacoes, convocacaoDestinatarios, eventos, membros, casas, agendaPrioridadesConflito } from '../db/schema'
@@ -42,7 +43,7 @@ rsvpRouter.get('/:destinatarioId', async (c) => {
 
     return c.json(rsvpRecord, 200)
   } catch (error: any) {
-    return c.json({ error: error.message || 'Falha ao buscar RSVP' }, 500)
+    return c.json({ error: erroPublico(error, 'Falha ao buscar RSVP') }, 500)
   }
 })
 
@@ -244,21 +245,21 @@ rsvpRouter.put('/:destinatarioId', async (c) => {
     return c.json(updated, 200)
 
   } catch (err: any) {
-    if (String(err?.message).includes('check_rsvp_resposta')) {
+    if (erroContem(err, 'check_rsvp_resposta')) {
       return c.json({
         error: 'Esta convocação não corresponde ao Ponto de Atendimento atual da sua Casa.',
         code: 'DESTINATARIO_FORA_DO_PONTO',
       }, 403)
     }
-    if (String(err?.message).includes('RSVP_ALTERNATIVA_JA_CONFIRMADA')) {
+    if (erroContem(err, 'RSVP_ALTERNATIVA_JA_CONFIRMADA')) {
       return c.json({ error: 'Você já confirmou participação em outra reunião alternativa deste grupo. Recuse a anterior antes de escolher esta.', code: 'RSVP_ALTERNATIVA_JA_CONFIRMADA' }, 409)
     }
-    if (String(err?.message).includes('EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO')) {
+    if (erroContem(err, 'EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO')) {
       return c.json({ error: 'Confirmação indisponível após mudança de escopo do evento', code: 'EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO' }, 409)
     }
     if (err.issues) {
       return c.json({ error: err.issues }, 400)
     }
-    return c.json({ error: err.message || 'Erro interno' }, 400)
+    return c.json({ error: erroPublico(err, 'Erro interno') }, 400)
   }
 })

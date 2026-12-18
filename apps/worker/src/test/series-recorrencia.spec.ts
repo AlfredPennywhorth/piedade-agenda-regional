@@ -238,6 +238,24 @@ describe('Series Recorrencia API (S05)', () => {
   })
 
 
+  it('rejeita horário local inexistente na transição histórica de verão sem persistir dados', async () => {
+    const regionalId = await createRegional()
+    const totalSeries = db.select().from(seriesRecorrencia).all().length
+    const totalEventos = db.select().from(eventos).all().length
+    const res = await req('/api/v1/series-recorrencia', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...basePayload, regionalId, dataInicio: '2018-11-04', dataFim: '2018-11-04',
+        horarioInicio: '00:30', horarioFim: '02:00'
+      })
+    })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: 'Horário local inexistente ou ambíguo em America/Sao_Paulo. Ajuste a data ou o horário da reunião.' })
+    expect(db.select().from(seriesRecorrencia).all()).toHaveLength(totalSeries)
+    expect(db.select().from(eventos).all()).toHaveLength(totalEventos)
+  })
+
   it('6. rejeitar série sem data final', async () => {
     const regionalId = await createRegional()
     const payload = { ...basePayload, regionalId }

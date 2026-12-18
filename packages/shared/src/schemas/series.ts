@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ModalidadeEvento, baseEvento } from './eventos'
+import { ModalidadeEvento, baseEventoUpdate } from './eventos'
 
 
 export const FrequenciaSerie = z.enum([
@@ -128,21 +128,28 @@ export type SerieCreateInput = z.infer<typeof SerieCreate>
 export const SerieUpdateMode = z.enum(['THIS', 'THIS_AND_FUTURE', 'ALL'])
 export type SerieUpdateModeEnum = z.infer<typeof SerieUpdateMode>
 
+// Preserve omitted fields and legacy intervals in partial updates.
+const baseSerieUpdate = {
+  ...baseSerie,
+  intervalo: z.literal(1).optional(),
+  ativo: z.boolean().optional(),
+}
+
 export const SerieUpdatePayload = z.discriminatedUnion('updateMode', [
   z.object({
     updateMode: z.literal('THIS'),
     fromEventId: z.string().uuid('ID do evento de origem inválido'),
-    changes: z.object(baseEvento).partial().strict('O modo THIS permite apenas campos de Evento e rejeita campos de Série (ex: dataFim, frequencia)')
+    changes: z.object(baseEventoUpdate).partial().strict()
   }),
   z.object({
     updateMode: z.literal('THIS_AND_FUTURE'),
     fromEventId: z.string().uuid('ID do evento de origem inválido'),
-    changes: z.object(baseSerie).partial().strict('Campos desconhecidos rejeitados')
+    changes: z.object(baseSerieUpdate).partial().strict()
   }),
   z.object({
     updateMode: z.literal('ALL'),
     fromEventId: z.string().uuid().optional(),
-    changes: z.object(baseSerie).partial().strict('Campos desconhecidos rejeitados')
+    changes: z.object(baseSerieUpdate).partial().strict()
   })
 ])
 

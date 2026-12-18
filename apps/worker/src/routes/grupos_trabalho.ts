@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, inArray } from 'drizzle-orm'
 import { gruposTrabalho, participacoesGruposTrabalho, setores, administracoes } from '../db/schema'
@@ -85,13 +86,13 @@ gruposTrabalhoRouter.post('/', async (c) => {
     const result = await db.select().from(gruposTrabalho).where(eq(gruposTrabalho.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'A Regional vinculada não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed: check_escopo_unico')) {
+    if (erroContem(err, 'CHECK constraint failed: check_escopo_unico')) {
       return c.json({ error: 'O banco de dados rejeitou o escopo do GT. O GT deve ser Regional.' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -165,12 +166,12 @@ gruposTrabalhoRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(gruposTrabalho).where(eq(gruposTrabalho.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'O escopo vinculado (Regional/Administração/Setor) não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed: check_escopo_unico')) {
+    if (erroContem(err, 'CHECK constraint failed: check_escopo_unico')) {
       return c.json({ error: 'O banco de dados rejeitou os escopos. Deve existir exatamente 1 escopo.' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

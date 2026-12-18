@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, inArray, or, sql, type AnyColumn } from 'drizzle-orm'
 import { acessosConta, administracoes, casas, contasAcesso, funcoes, membros, setores, tentativasAcesso, vinculosFuncionais } from '../db/schema'
@@ -484,10 +485,10 @@ membrosRouter.post('/', async (c) => {
     const result = await db.select().from(membros).where(eq(membros.id, id)).get()
     return c.json(somenteCadastroInstitucional(result), 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Casa vinculada não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -728,10 +729,10 @@ membrosRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(membros).where(eq(membros.id, id)).get()
     return c.json(somenteCadastroInstitucional(updated))
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Casa vinculada não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -791,7 +792,7 @@ membrosRouter.delete('/:id', async (c) => {
 
     return c.json({ message: 'Membro excluído', id })
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json(
         {
           error:

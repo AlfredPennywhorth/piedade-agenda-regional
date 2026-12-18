@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, inArray, ne } from 'drizzle-orm'
 import { setores, administracoes, participacoesGruposTrabalho, gruposTrabalho } from '../db/schema'
@@ -91,13 +92,13 @@ setoresRouter.post('/', async (c) => {
     const result = await db.select().from(setores).where(eq(setores.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (String(err.message).includes('UNIQUE constraint failed: setores.cnpj')) {
+    if (erroContem(err, 'UNIQUE constraint failed: setores.cnpj')) {
       return c.json({ error: 'CNPJ já cadastrado em outro Setor.', code: 'CNPJ_SETOR_DUPLICADO' }, 409)
     }
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Administração vinculada não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -178,12 +179,12 @@ setoresRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(setores).where(eq(setores.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (String(err.message).includes('UNIQUE constraint failed: setores.cnpj')) {
+    if (erroContem(err, 'UNIQUE constraint failed: setores.cnpj')) {
       return c.json({ error: 'CNPJ já cadastrado em outro Setor.', code: 'CNPJ_SETOR_DUPLICADO' }, 409)
     }
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Administração vinculada não existe' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
