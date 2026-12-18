@@ -67,3 +67,11 @@ test('remote network failure, missing file and unsafe origin fail closed', () =>
   await assert.rejects(verifyRemote('https://beta.example.org', manifest, fakeFetcher(new Map())), /HTTP 404/)
   await assert.rejects(verifyRemote('https://beta.example.org', manifest, async () => { throw new Error('offline') }), /offline/)
 }))
+
+test('Cloudflare Pages control files are not mistaken for served assets', () => fixture(async dir => {
+  await writeFile(join(dir, '_headers'), '/*\n  Cache-Control: no-store\n')
+  await writeFile(join(dir, '_redirects'), '/foo /bar 301\n')
+  const manifest = await stamp(dir, sha, 'beta')
+  assert.deepEqual(manifest.files.map(f => f.path), ['assets/app.js', 'index.html'])
+  await verifyLocal(dir, sha, 'beta')
+}))
