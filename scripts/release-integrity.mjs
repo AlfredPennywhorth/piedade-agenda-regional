@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SRE-01: public build provenance. No credentials, D1 access, or deployment.
 import { createHash } from 'node:crypto'
-import { lstat, readdir, readFile, writeFile } from 'node:fs/promises'
+import { lstat, readdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { resolve, relative, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -47,6 +47,28 @@ export async function makeManifest(directory, sha, environment) {
   }
   return { schema: 1, sha, environment, files }
 }
+// Cloudflare Pages applies _redirects before static asset delivery, including
+// release-integrity.json. The existing catch-all rewrite would turn JSON into HTML.
+// Prepare only the Beta dist folder; do not modify source or production workflows.
+export async function preparePagesBeta(directory) {
+  const root = resolve(directory)
+  const redirects = join(root, '_redirects')
+  const rule = await readFile(redirects, 'utf8')
+  if (rule.trim() !== '/* /index.html 200') {
+    throw new Error('Regras Pages Beta inesperadas: revisao manual necessaria')
+  }
+  try {
+    await lstat(join(root, '404.html'))
+    throw new Error('404.html raiz desabilita fallback SPA automatico Pages')
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  const index = await lstat(join(root, 'index.html'))
+  if (!index.isFile()) throw new Error('Build sem index.html regular')
+  await rm(redirects)
+  return { spaFallback: 'cloudflare-pages-default', removedCatchAll: true }
+}
+
 export async function stamp(directory, sha, environment) {
   const manifest = await makeManifest(directory, sha, environment)
   await writeFile(join(resolve(directory), MANIFEST), JSON.stringify(manifest, null, 2) + '\n', { flag: 'w' })
@@ -95,7 +117,10 @@ export async function verifyRemote(origin, localManifest, fetchFn = fetch) {
 }
 async function main() {
   const [command, ...args] = process.argv.slice(2)
-  if (command === 'stamp' && args.length === 3) {
+  if (command === 'prepare-beta' && args.length === 1) {
+    const result = await preparePagesBeta(args[0])
+    console.log('Pages Beta preparado: ' + result.spaFallback)
+  } else if (command === 'stamp' && args.length === 3) {
     const result = await stamp(...args)
     console.log('Manifesto criado: ' + result.sha + ' (' + result.files.length + ' arquivos)')
   } else if (command === 'verify-local' && args.length === 3) {
@@ -106,7 +131,7 @@ async function main() {
     const local = await verifyLocal(directory, sha, environment)
     const result = await verifyRemote(origin, local)
     console.log('Pages verificado: ' + result.sha + ' (' + result.checkedFiles + ' arquivos)')
-  } else throw new Error('Uso: stamp|verify-local <dist> <sha> <beta|production> ou verify-remote <https-origin> <dist> <sha> <ambiente>')
+  } else throw new Error('Uso: prepare-beta <dist> ou stamp|verify-local <dist> <sha> <beta|production> ou verify-remote <https-origin> <dist> <sha> <ambiente>')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   main().catch(error => { console.error('SRE-01 bloqueou: ' + error.message); process.exitCode = 1 })
