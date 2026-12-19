@@ -116,7 +116,7 @@ test('Beta prepare preserves control files as hashed assets and fails on unknown
   await writeFile(join(dir, '_headers'), baseHeaders)
   assert.deepEqual(await preparePagesBeta(dir), { spaFallback: 'cloudflare-pages-default', removedCatchAll: true })
   assert.match(await readFile(join(dir, '_redirects'), 'utf8'), /^# SPA fallback/)
-  assert.match(await readFile(join(dir, '_headers'), 'utf8'), /\/\n  Cache-Control: no-store/)
+  assert.match(await readFile(join(dir, '_headers'), 'utf8'), /\/\n {2}Cache-Control: no-store/)
   const m = await stamp(dir, sha, 'beta')
   assert.equal(m.files.filter(x => x.control).length, 2)
   await verifyLocal(dir, sha, 'beta')
