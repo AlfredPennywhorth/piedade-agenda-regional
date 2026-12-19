@@ -15,6 +15,13 @@ Estado: PR #500 para develop, sem autorizacao de merge, deploy ou acesso a D1. E
 - Se um arquivo ou cabecalho divergir, ou houver resposta HTTP/stream indevida, a verificacao falha. Testes isolados de regressao rodam no CI sem credenciais ou rede.
 - O CI declara `permissions: contents: read` e `persist-credentials: false` no checkout. As actions antigas continuam sem pin por SHA nesta rodada.
 
+## Compatibilidade com _headers do Stitch e formato HTTP
+
+- O parser de `_headers` aceita atribuicoes `Header: valor` e diretivas de remocao `! Header` em blocos de caminho distintos. O bloco de `tools/homologacao-stitch/build.mjs` remove Content-Security-Policy apenas em `/homologacao-stitch/*` e permanece permitido. Diretivas malformadas bloqueiam o manifesto.
+- Remocao de `Content-Security-Policy` na secao global `/*` e de `Cache-Control` ou `Content-Type` em `/` e `/release-integrity.json` e rejeitada. As validacoes obrigatorias da CSP, cache no-store e tipo JSON permanecem.
+- O tipo de midia remoto do manifesto e comparado como token exato `application/json`, desconsiderando apenas parametros posteriores a `;`. `application/jsonp` e `application/json-invalid` sao rejeitados; `application/json; charset=utf-8` e aceito.
+- Os testes de regressao usam a sequencia literal de cabeçalhos gerada pelo Stitch e exercitam `prepare-beta`, `stamp` e `verify-local`, alem de cobrirem as remocoes proibidas e as respostas HTTP com Content-Type enganoso.
+
 ## Limites importantes — NAO confundir com garantia
 
 **Arquivo extra publicado:** a sondagem `evil.js` descrita na auditoria pode passar porque a verificacao HTTP por lista conhecida valida integridade dos arquivos esperados, mas nao consegue enumerar arquivos desconhecidos no projeto remoto. O hash local e a listagem de arquivos no dist impedem extras locais nao registrados, mas nao provam ausencia de extras na origem Pages. Isto exige consultar um inventario confiavel de arquivos do deployment da Cloudflare (com autenticacao apropriada) e comparar o conjunto publicado com o manifesto. Nao implementado nem declarado como aprovado; requer decisao de credenciais/escopo e confirmacao da capacidade do endpoint antes de integrar.
