@@ -79,6 +79,17 @@ function expectedHeaderPolicy(contents) {
     if (!line.trim() || line.trimStart().startsWith('#')) continue
     if (!/^\s/.test(line)) section = line.trim()
     else {
+      const directive = line.trim()
+      if (directive.startsWith('!')) {
+        const removal = /^!\\s*([A-Za-z0-9-]+)$/.exec(directive)
+        if (!removal) throw new Error('Diretiva de remocao malformada em _headers')
+        const removed = removal[1].toLowerCase()
+        const isProtected = (section === '/*' && removed === 'content-security-policy')
+          || ((section === '/' || section === '/' + MANIFEST)
+            && (removed === 'cache-control' || removed === 'content-type'))
+        if (isProtected) throw new Error('Remocao de cabecalho protegido em _headers: ' + removed)
+        continue
+      }
       const ix = line.indexOf(':')
       if (ix < 0) throw new Error('Cabecalho malformado em _headers')
       const key = line.slice(0, ix).trim().toLowerCase()
@@ -200,7 +211,8 @@ function checkHeaders(response, policy, kind) {
     if (!/\bno-store\b/i.test(got.get('cache-control') || '')) throw new Error('index sem no-store')
   } else {
     if (!/\bno-store\b/i.test(got.get('cache-control') || '')) throw new Error('manifesto sem no-store')
-    if (!(got.get('content-type') || '').toLowerCase().startsWith('application/json')) {
+    const mediaType = (got.get('content-type') || '').split(';', 1)[0].trim().toLowerCase()
+    if (mediaType !== 'application/json') {
       throw new Error('Content-Type remoto do manifesto incorreto')
     }
   }
