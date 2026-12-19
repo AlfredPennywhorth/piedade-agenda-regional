@@ -216,6 +216,7 @@ export async function verifyRemote(origin, localManifest, fetchFn = fetch) {
     const url = new URL(servedPath(path), base)
     if (useAntiCache) url.searchParams.set('integrity_sha', localManifest.sha)
     const response = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000) })
+    if (!response.ok) throw new Error('Resposta HTTP ' + response.status + ' em ' + path)
     if (path === MANIFEST) checkHeaders(response, policy, 'manifest')
     if (path === 'index.html') checkHeaders(response, policy, 'index')
     return checkedResponse(response, path, expect, path === MANIFEST && useAntiCache)
