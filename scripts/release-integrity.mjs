@@ -81,7 +81,7 @@ function expectedHeaderPolicy(contents) {
     else {
       const directive = line.trim()
       if (directive.startsWith('!')) {
-        const removal = /^!\\s*([A-Za-z0-9-]+)$/.exec(directive)
+        const removal = /^!\s*([A-Za-z0-9-]+)$/.exec(directive)
         if (!removal) throw new Error('Diretiva de remocao malformada em _headers')
         const removed = removal[1].toLowerCase()
         const isProtected = (section === '/*' && removed === 'content-security-policy')
