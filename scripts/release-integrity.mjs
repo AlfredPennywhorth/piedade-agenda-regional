@@ -161,7 +161,7 @@ function servedPath(path) {
   else if (path.endsWith('.html')) result = path.slice(0, -'.html'.length)
   return '/' + result.split('/').map(encodeURIComponent).join('/')
 }
-async function checkedResponse(response, path, expected) {
+async function checkedResponse(response, path, expected, collect = false) {
   if (!response.ok) throw new Error('Resposta HTTP ' + response.status + ' em ' + path)
   const claimed = response.headers.get('content-length')
   if (claimed !== null && (!/^\d+$/.test(claimed) || Number(claimed) > MAX_FILE_BYTES)) {
@@ -170,7 +170,7 @@ async function checkedResponse(response, path, expected) {
   if (!response.body) throw new Error('Resposta sem stream em ' + path)
   const reader = response.body.getReader()
   const hash = createHash('sha256')
-  const chunks = expected ? [] : null
+  const chunks = collect ? [] : null
   let size = 0
   try {
     while (true) {
@@ -187,10 +187,11 @@ async function checkedResponse(response, path, expected) {
   } finally {
     reader.releaseLock()
   }
-  if (expected && (size !== expected.size || hash.digest('hex') !== expected.sha256)) {
+  const computed = hash.digest('hex')
+  if (expected && (size !== expected.size || computed !== expected.sha256)) {
     throw new Error('Artefato publicado divergente: ' + path)
   }
-  return chunks ? Buffer.concat(chunks) : { size, sha256: hash.digest('hex') }
+  return chunks ? Buffer.concat(chunks) : { size, sha256: computed }
 }
 function checkHeaders(response, policy, kind) {
   const got = response.headers
@@ -217,7 +218,7 @@ export async function verifyRemote(origin, localManifest, fetchFn = fetch) {
     const response = await fetchFn(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000) })
     if (path === MANIFEST) checkHeaders(response, policy, 'manifest')
     if (path === 'index.html') checkHeaders(response, policy, 'index')
-    return checkedResponse(response, path, expect)
+    return checkedResponse(response, path, expect, path === MANIFEST && useAntiCache)
   }
   const manifestBytes = await request(MANIFEST, true, null)
   const remote = JSON.parse(manifestBytes.toString('utf8'))
