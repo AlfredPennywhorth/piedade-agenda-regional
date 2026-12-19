@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SRE-01: bounded build provenance; no D1, deployments or credentials.
 import { createHash } from 'node:crypto'
-import { lstat, readdir, open, writeFile, readFile } from 'node:fs/promises'
+import { lstat, readdir, open, writeFile } from 'node:fs/promises'
 import { resolve, relative, join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
