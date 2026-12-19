@@ -136,3 +136,46 @@ test('invalid identity, unsafe URL, missing asset and offline all fail', () => f
   await assert.rejects(verifyRemote('https://beta.example.org', m, fakeFetcher(new Map())), /HTTP 404/)
   await assert.rejects(verifyRemote('https://beta.example.org', m, async () => { throw new Error('offline') }), /offline/)
 }))
+
+
+test('exact Stitch header block is accepted after prepare-beta and stamp', () => fixture(async dir => {
+  await writeFile(join(dir, '_redirects'), '/* /index.html 200\n')
+  await writeFile(join(dir, '_headers'), preparedHeaders.replace(/\n\/\n {2}Cache-Control: no-store, max-age=0\n$/, '') + '\n/homologacao-stitch/*\n  ! Content-Security-Policy\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex, nofollow\n/homologacao-stitch/referencias/*\n  Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups\n')
+  await preparePagesBeta(dir)
+  const manifest = await stamp(dir, sha, 'beta')
+  assert.equal(manifest.files.some(f => f.path === '_headers' && f.control), true)
+  await verifyLocal(dir, sha, 'beta')
+}))
+test('protected removal directives are blocked while Stitch-only removal remains allowed', () => fixture(async dir => {
+  const good = preparedHeaders + '\n/homologacao-stitch/*\n  ! Content-Security-Policy\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex, nofollow\n/homologacao-stitch/referencias/*\n  Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups\n'
+  await writeFile(join(dir, '_headers'), good)
+  await stamp(dir, sha, 'beta')
+  for (const [section, header] of [
+    ['/*', 'Content-Security-Policy'],
+    ['/', 'Cache-Control'],
+    ['/', 'Content-Type'],
+    ['/' + MANIFEST, 'Cache-Control'],
+    ['/' + MANIFEST, 'Content-Type'],
+  ]) {
+    const bad = section === '/*'
+      ? '/*\n  ! ' + header + '\n' + good
+      : good + '\n' + section + '\n  ! ' + header + '\n'
+    await writeFile(join(dir, '_headers'), bad)
+    await assert.rejects(stamp(dir, sha, 'beta'), /Remocao de cabecalho protegido/)
+  }
+  await writeFile(join(dir, '_headers'), good)
+  await stamp(dir, sha, 'beta')
+}))
+test('manifest Content-Type requires exact media type with optional parameters', () => fixture(async dir => {
+  const manifest = await stamp(dir, sha, 'beta')
+  const files = await mapped(dir, manifest)
+  for (const badType of ['application/jsonp', 'application/json-invalid', 'text/html']) {
+    await assert.rejects(
+      verifyRemote('https://beta.example.org', manifest, fakeFetcher(files, u =>
+        u.pathname.endsWith(MANIFEST) ? { headers: { 'content-type': badType } } : {})),
+      /Content-Type remoto/,
+    )
+  }
+  await verifyRemote('https://beta.example.org', manifest, fakeFetcher(files, u =>
+    u.pathname.endsWith(MANIFEST) ? { headers: { 'content-type': 'application/json; charset=utf-8' } } : {}))
+}))
