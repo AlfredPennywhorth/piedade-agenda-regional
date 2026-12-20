@@ -229,10 +229,32 @@ if (!['main', 'develop'].includes(baseRef)) {
 }
 
 let changed = []
+let release499Sources = []
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
-  changed = git('diff', '--name-only', '--no-renames', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  changed = git('diff', '--name-only', ...(release499 ? ['--no-renames'] : []), `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  if (release499) {
+    // Read source and target for rename/copy (including unchanged copy sources).
+    // NUL delimiters ensure filename whitespace cannot spoof status entries.
+    const raw = git('diff', '--name-status', '-z', '--find-renames',
+      '--find-copies', '--find-copies-harder', `origin/${baseRef}...HEAD`)
+    const tokens = raw.split('\0')
+    if (tokens.pop() !== '') throw new Error('Status diff sem terminador NUL')
+    for (let i = 0; i < tokens.length;) {
+      const status = tokens[i++]
+      if (/^[RC][0-9]{1,3}$/.test(status)) {
+        const source = tokens[i++]
+        const target = tokens[i++]
+        if (!source || !target) throw new Error('Rename/copy sem origem e destino')
+        release499Sources.push({ source, target })
+      } else if (/^[AMDTU]$/.test(status)) {
+        if (!tokens[i++]) throw new Error('Entrada de diff sem caminho')
+      } else {
+        throw new Error('Status diff inesperado: ' + status)
+      }
+    }
+  }
 } catch {
   diffAvailable = false
   errors.push('Não foi possível calcular o diff remoto; o preflight falha fechado para não omitir impacto de deploy ou migration.')
@@ -278,9 +300,13 @@ if (release482) {
 
 
 if (release499) {
-  const prohibited = changed.some(path =>
+  const isProhibited = path =>
     path.startsWith('apps/worker/drizzle/') ||
-    /(^|\/)(?:migrations?|lgpd|privacidade|termos)(?:\/|[-_.]|$)/i.test(path))
+    /(^|\/)(?:migrations?|lgpd|privacidade|termos)(?:\/|[-_.]|$)/i.test(path)
+  const prohibited = changed.some(isProhibited) ||
+    release499Sources.some(({ source, target }) =>
+      isProhibited(source) || isProhibited(target) ||
+      !release499Paths.has(source) || !release499Paths.has(target))
   const actualPaths = new Set(changed)
   if (!diffAvailable || prohibited || actualPaths.size !== release499Paths.size ||
       changed.length !== release499Paths.size ||
