@@ -46,7 +46,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     '    if (args[1] !== "--name-only" || args.length !== (noRenames ? 4 : 3)) process.exit(3)',
     '    if (noRenames && process.env.MOCK_RENAME_SOURCE) console.log(process.env.MOCK_RENAME_SOURCE)',
     '    process.stdout.write(process.env.MOCK_CHANGED)',
-    '  }'
+    '  }',
     '}',
     'else if (args[0] === "branch") process.stdout.write(process.env.MOCK_HEAD)',
     'else process.exit(2)',
