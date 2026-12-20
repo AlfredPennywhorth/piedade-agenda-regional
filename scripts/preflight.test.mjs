@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -28,7 +28,9 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     'else if (args[0] === "fetch") process.exit(process.env.MOCK_FETCH_FAIL === "true" ? 1 : 0)',
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
-    '  if (args.length !== 3 || args[1] !== "--name-only" || args[2] !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  const noRenames = args[2] === "--no-renames"',
+    '  if (args.length !== (noRenames ? 4 : 3) || args[1] !== "--name-only" || args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  if (noRenames && process.env.MOCK_RENAME_SOURCE) console.log(process.env.MOCK_RENAME_SOURCE)',
     '  process.stdout.write(process.env.MOCK_CHANGED)',
     '}',
     'else if (args[0] === "branch") process.stdout.write(process.env.MOCK_HEAD)',
@@ -54,6 +56,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_FETCH_FAIL: String(fetchFails),
       MOCK_DIFF_FAIL: String(diffFails),
       MOCK_BASE: base,
+      MOCK_RENAME_SOURCE: renameSource ?? '',
       MOCK_CHANGED: changes.join('\n'),
       MOCK_HEAD: head,
     }
@@ -485,6 +488,16 @@ test('release #499: evento oficial, base main, lista exata de 42 caminhos e impa
   assert.match(r.outputs, /web_changed=true/)
   assert.match(r.outputs, /migration_changed=false/)
 })
+test('release #499: rename de migration para destino permitido bloqueia e registra impacto', () => {
+  // O destino já está entre os 42 caminhos. Sem --no-renames, a origem desaparece.
+  assert.ok(release499Paths.includes('apps/worker/src/security/database-errors.ts'))
+  const r = release499Scenario({ renameSource: 'apps/worker/drizzle/0000.sql', output: true })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Arquivos alterados: 43/)
+  assert.match(r.log, /PR #499: escopo divergente/)
+  assert.match(r.outputs, /migration_changed=true/)
+})
+
 test('release #499: arquivo extra, arquivo trocado, escopo parcial e duplicado sao bloqueados', () => {
   const choices = [
     [...release499Paths, 'apps/worker/src/routes/relatorios.ts'],

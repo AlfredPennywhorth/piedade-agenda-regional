@@ -232,7 +232,7 @@ let changed = []
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
-  changed = git('diff', '--name-only', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  changed = git('diff', '--name-only', '--no-renames', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
 } catch {
   diffAvailable = false
   errors.push('Não foi possível calcular o diff remoto; o preflight falha fechado para não omitir impacto de deploy ou migration.')
