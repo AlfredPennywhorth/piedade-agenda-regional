@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -29,12 +29,15 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
     '  const nameStatus = args[1] === "--name-status"',
-    '  const noRenames = args[2] === "--no-renames"',
+    '  const nameOnly = args[1] === "--name-only"',
+    '  const nul = args.includes("-z")',
+    '  const noRenames = args.includes("--no-renames")',
     '  if (args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
     '  if (nameStatus) {',
+    '    if (!nul) process.exit(6)',
     '    if (process.env.MOCK_STATUS_FAIL === "true") process.exit(4)',
     '    if (process.env.MOCK_MALFORMED_STATUS === "true") { process.stdout.write("R100\\0only-one-path\\0"); process.exit(0) }',
-    '    if (args.join(" ").indexOf("--find-copies-harder") === -1) process.exit(5)',
+    '    if (!args.includes("--find-copies-harder")) process.exit(5)',
     '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
     '    const target = "apps/worker/src/security/database-errors.ts"',
     '    for (const path of paths) {',
@@ -42,11 +45,15 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     '      else if (path === target && process.env.MOCK_COPY_SOURCE) process.stdout.write("C100\\0" + process.env.MOCK_COPY_SOURCE + "\\0" + path + "\\0")',
     '      else process.stdout.write("M\\0" + path + "\\0")',
     '    }',
-    '  } else {',
-    '    if (args[1] !== "--name-only" || args.length !== (noRenames ? 4 : 3)) process.exit(3)',
-    '    if (noRenames && process.env.MOCK_RENAME_SOURCE) console.log(process.env.MOCK_RENAME_SOURCE)',
-    '    process.stdout.write(process.env.MOCK_CHANGED)',
-    '  }',
+    '  } else if (nameOnly) {',
+    '    if (noRenames && !nul) process.exit(6)',
+    '    if (!noRenames && nul) process.exit(6)',
+    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    if (noRenames && process.env.MOCK_RENAME_SOURCE) paths.unshift(process.env.MOCK_RENAME_SOURCE)',
+    '    const separator = nul ? "\\0" : "\\n"',
+    '    process.stdout.write(paths.join(separator) + (paths.length ? separator : ""))',
+    '    if (nul && process.env.MOCK_MALFORMED_NAMES === "true") process.stdout.write("trailing-without-NUL")',
+    '  } else process.exit(3)',
     '}',
     'else if (args[0] === "branch") process.stdout.write(process.env.MOCK_HEAD)',
     'else process.exit(2)',
@@ -74,6 +81,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_RENAME_SOURCE: renameSource ?? '',
       MOCK_COPY_SOURCE: copySource ?? '',
       MOCK_STATUS_FAIL: String(statusFails),
+      MOCK_MALFORMED_NAMES: String(malformedNames),
       MOCK_MALFORMED_STATUS: String(malformedStatus),
       MOCK_CHANGED: changes.join('\n'),
       MOCK_HEAD: head,
@@ -596,4 +604,19 @@ test('release #499: status renames/copies ausente ou malformado falha fechado', 
     assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
     assert.match(r.log, /Não foi possível calcular o diff remoto/)
   }
+})
+
+
+test('release #499: nome com espaco final ou inicial nao e normalizado para permitidos', () => {
+  for (const invalidName of ['scripts/preflight.test.mjs ', ' scripts/preflight.test.mjs']) {
+    const changes = release499Paths.map(path => path === 'scripts/preflight.test.mjs' ? invalidName : path)
+    const r = release499Scenario({ changes })
+    assert.equal(r.status, 1, r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: lista --name-only -z sem NUL final falha fechada', () => {
+  const r = release499Scenario({ malformedNames: true })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Não foi possível calcular o diff remoto/)
 })
