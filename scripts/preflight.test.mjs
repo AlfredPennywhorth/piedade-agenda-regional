@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -28,8 +28,32 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     'else if (args[0] === "fetch") process.exit(process.env.MOCK_FETCH_FAIL === "true" ? 1 : 0)',
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
-    '  if (args.length !== 3 || args[1] !== "--name-only" || args[2] !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
-    '  process.stdout.write(process.env.MOCK_CHANGED)',
+    '  const nameStatus = args[1] === "--name-status"',
+    '  const nameOnly = args[1] === "--name-only"',
+    '  const nul = args.includes("-z")',
+    '  const noRenames = args.includes("--no-renames")',
+    '  if (args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  if (nameStatus) {',
+    '    if (!nul) process.exit(6)',
+    '    if (process.env.MOCK_STATUS_FAIL === "true") process.exit(4)',
+    '    if (process.env.MOCK_MALFORMED_STATUS === "true") { process.stdout.write("R100\\0only-one-path\\0"); process.exit(0) }',
+    '    if (!args.includes("--find-copies-harder")) process.exit(5)',
+    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    const target = "apps/worker/src/security/database-errors.ts"',
+    '    for (const path of paths) {',
+    '      if (path === target && process.env.MOCK_RENAME_SOURCE) process.stdout.write("R100\\0" + process.env.MOCK_RENAME_SOURCE + "\\0" + path + "\\0")',
+    '      else if (path === target && process.env.MOCK_COPY_SOURCE) process.stdout.write("C100\\0" + process.env.MOCK_COPY_SOURCE + "\\0" + path + "\\0")',
+    '      else process.stdout.write("M\\0" + path + "\\0")',
+    '    }',
+    '  } else if (nameOnly) {',
+    '    if (noRenames && !nul) process.exit(6)',
+    '    if (!noRenames && nul) process.exit(6)',
+    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    if (noRenames && process.env.MOCK_RENAME_SOURCE) paths.unshift(process.env.MOCK_RENAME_SOURCE)',
+    '    const separator = nul ? "\\0" : "\\n"',
+    '    process.stdout.write(paths.join(separator) + (paths.length ? separator : ""))',
+    '    if (nul && process.env.MOCK_MALFORMED_NAMES === "true") process.stdout.write("trailing-without-NUL")',
+    '  } else process.exit(3)',
     '}',
     'else if (args[0] === "branch") process.stdout.write(process.env.MOCK_HEAD)',
     'else process.exit(2)',
@@ -54,6 +78,11 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_FETCH_FAIL: String(fetchFails),
       MOCK_DIFF_FAIL: String(diffFails),
       MOCK_BASE: base,
+      MOCK_RENAME_SOURCE: renameSource ?? '',
+      MOCK_COPY_SOURCE: copySource ?? '',
+      MOCK_STATUS_FAIL: String(statusFails),
+      MOCK_MALFORMED_NAMES: String(malformedNames),
+      MOCK_MALFORMED_STATUS: String(malformedStatus),
       MOCK_CHANGED: changes.join('\n'),
       MOCK_HEAD: head,
     }
@@ -407,4 +436,187 @@ test('release #482: SHA, leitura do diff e declarações indispensáveis falham 
     const r = release482Scenario(options)
     assert.equal(r.status, 1, JSON.stringify(options) + '\\n' + r.log)
   }
+})
+
+
+const release499Repo = 'AlfredPennywhorth/piedade-agenda-regional'
+const release499Head = 'release/security-494-main-20261217'
+const release499Paths = [
+  'apps/web/src/test/convocacoes.test.tsx',
+  'apps/web/src/test/eventos.test.tsx',
+  'apps/web/src/test/portaria.test.tsx',
+  'apps/web/src/test/series.test.tsx',
+  'apps/worker/package.json',
+  'apps/worker/src/routes/administracoes.ts',
+  'apps/worker/src/routes/agenda.ts',
+  'apps/worker/src/routes/casas.ts',
+  'apps/worker/src/routes/checkin.ts',
+  'apps/worker/src/routes/convocacoes.ts',
+  'apps/worker/src/routes/espacos-locais.ts',
+  'apps/worker/src/routes/evento-refeicoes.ts',
+  'apps/worker/src/routes/eventos.ts',
+  'apps/worker/src/routes/funcoes.ts',
+  'apps/worker/src/routes/grupos_trabalho.ts',
+  'apps/worker/src/routes/locais.ts',
+  'apps/worker/src/routes/membros.ts',
+  'apps/worker/src/routes/portaria-operador-publica.ts',
+  'apps/worker/src/routes/portaria-publica.ts',
+  'apps/worker/src/routes/portaria.ts',
+  'apps/worker/src/routes/regionais.ts',
+  'apps/worker/src/routes/rsvp.ts',
+  'apps/worker/src/routes/series-recorrencia.ts',
+  'apps/worker/src/routes/setores.ts',
+  'apps/worker/src/routes/vinculos_funcionais.ts',
+  'apps/worker/src/security/database-errors.ts',
+  'apps/worker/src/test/database-errors.spec.ts',
+  'apps/worker/src/test/funcoes.spec.ts',
+  'apps/worker/src/test/rsvp.spec.ts',
+  'apps/worker/src/test/series-recorrencia.spec.ts',
+  'package.json',
+  'packages/shared/package.json',
+  'packages/shared/src/schemas/espacos-locais.ts',
+  'packages/shared/src/schemas/eventos.ts',
+  'packages/shared/src/schemas/funcoes.ts',
+  'packages/shared/src/schemas/institucional.ts',
+  'packages/shared/src/schemas/membros.ts',
+  'packages/shared/src/schemas/series.ts',
+  'packages/shared/src/test/partial-update-defaults.spec.ts',
+  'pnpm-lock.yaml',
+  'scripts/preflight.mjs',
+  'scripts/preflight.test.mjs',
+]
+function release499Event(overrides = {}) {
+  return {
+    number: 499,
+    pull_request: {
+      number: 499,
+      base: { ref: 'main', repo: { full_name: release499Repo } },
+      head: { ref: release499Head, repo: { full_name: release499Repo } },
+    },
+    ...overrides,
+  }
+}
+function release499Scenario(overrides = {}) {
+  return scenario({
+    base: 'main',
+    head: release499Head,
+    changes: release499Paths,
+    githubEvent: release499Event(),
+    repository: release499Repo,
+    ...overrides,
+  })
+}
+
+test('release #499: evento oficial, base main, lista exata de 42 caminhos e impacto preservado', () => {
+  const r = release499Scenario({ output: true })
+  assert.equal(r.status, 0, r.log)
+  assert.match(r.outputs, /worker_changed=true/)
+  assert.match(r.outputs, /web_changed=true/)
+  assert.match(r.outputs, /migration_changed=false/)
+})
+test('release #499: rename de migration para destino permitido bloqueia e registra impacto', () => {
+  // O destino já está entre os 42 caminhos. Sem --no-renames, a origem desaparece.
+  assert.ok(release499Paths.includes('apps/worker/src/security/database-errors.ts'))
+  const r = release499Scenario({ renameSource: 'apps/worker/drizzle/0000.sql', output: true })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Arquivos alterados: 43/)
+  assert.match(r.log, /PR #499: escopo divergente/)
+  assert.match(r.outputs, /migration_changed=true/)
+})
+
+test('release #499: arquivo extra, arquivo trocado, escopo parcial e duplicado sao bloqueados', () => {
+  const choices = [
+    [...release499Paths, 'apps/worker/src/routes/relatorios.ts'],
+    [...release499Paths.slice(1), 'apps/web/src/App.tsx'],
+    release499Paths.slice(1),
+    [...release499Paths, release499Paths[0]],
+  ]
+  for (const changes of choices) {
+    const r = release499Scenario({ changes })
+    assert.equal(r.status, 1, r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: caminhos de migration e LGPD bloqueados mesmo com identidade correta', () => {
+  for (const forbidden of [
+    'apps/worker/drizzle/0053_migrate.sql',
+    'apps/web/src/components/lgpd/LgpdPrimeiroAcessoGate.tsx',
+    'apps/worker/src/routes/privacidade.ts',
+    'apps/worker/migrations/0054.sql',
+    'docs/termos-privacidade.md',
+  ]) {
+    const r = release499Scenario({ changes: [...release499Paths.slice(1), forbidden] })
+    assert.equal(r.status, 1, r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: outro numero, outro evento, outro repo ou branch falham fechados', () => {
+  const pr = release499Event().pull_request
+  const cases = [
+    { repository: 'outro/repo' },
+    { githubEvent: release499Event({ number: 500 }) },
+    { githubEvent: release499Event({ pull_request: { ...pr, number: 500 } }) },
+    { githubEvent: release499Event({ pull_request: { ...pr, base: { ref: 'develop', repo: { full_name: release499Repo } } } }) },
+    { githubEvent: release499Event({ pull_request: { ...pr, head: { ref: 'release/outra', repo: { full_name: release499Repo } } } }) },
+    { githubEvent: release499Event({ pull_request: { ...pr, head: { ref: release499Head, repo: { full_name: 'outro/repo' } } } }) },
+    { githubEvent: release499Event({ pull_request: { ...pr, base: { ref: 'main', repo: { full_name: 'outro/repo' } } } }) },
+    { head: 'release/qualquer-outra-branch' },
+    { eventName: 'workflow_dispatch' },
+    { rawEvent: '{invalid' },
+    { githubEvent: null },
+  ]
+  for (const options of cases) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\\n' + r.log)
+    assert.match(r.log, /PR para main deve partir de develop/)
+  }
+})
+test('release #499: SHA, fetch/diff e declaracoes criticas continuam bloqueantes', () => {
+  for (const options of [
+    { expectedSha: 'b'.repeat(40) },
+    { fetchFails: true },
+    { diffFails: true },
+    { omitDeclaration: 'PIN_PEPPER' },
+    { omitDeclaration: 'PROD_API_URL' },
+  ]) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\\n' + r.log)
+  }
+})
+
+
+test('release #499: rename de origem fora da lista fechada e copia de migration nao passam', () => {
+  const cases = [
+    { renameSource: 'apps/worker/src/routes/relatorios.ts' },
+    { copySource: 'apps/worker/drizzle/0000.sql' },
+    { copySource: 'apps/web/src/components/lgpd/Termos.tsx' },
+    { copySource: 'apps/worker/src/routes/relatorios.ts' },
+  ]
+  for (const options of cases) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: status renames/copies ausente ou malformado falha fechado', () => {
+  for (const options of [{ statusFails: true }, { malformedStatus: true }]) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
+    assert.match(r.log, /Não foi possível calcular o diff remoto/)
+  }
+})
+
+
+test('release #499: nome com espaco final ou inicial nao e normalizado para permitidos', () => {
+  for (const invalidName of ['scripts/preflight.test.mjs ', ' scripts/preflight.test.mjs']) {
+    const changes = release499Paths.map(path => path === 'scripts/preflight.test.mjs' ? invalidName : path)
+    const r = release499Scenario({ changes })
+    assert.equal(r.status, 1, r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: lista --name-only -z sem NUL final falha fechada', () => {
+  const r = release499Scenario({ malformedNames: true })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Não foi possível calcular o diff remoto/)
 })

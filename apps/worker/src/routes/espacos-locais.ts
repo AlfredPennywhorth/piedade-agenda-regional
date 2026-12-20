@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { and, eq, isNull, or } from 'drizzle-orm'
 import { espacosLocal, locais, membros, casas, setores } from '../db/schema'
@@ -97,8 +98,8 @@ espacosLocaisRouter.post('/particulares', async c => {
     })
     return c.json(await db.select().from(espacosLocal).where(eq(espacosLocal.id,id)).get(), 201)
   } catch (err: any) {
-    if (String(err.message).includes('UNIQUE constraint')) return c.json({ error: 'Espaço já cadastrado neste local' }, 409)
-    return c.json({ error: err.issues || err.message }, 400)
+    if (erroContem(err, 'UNIQUE constraint')) return c.json({ error: 'Espaço já cadastrado neste local' }, 409)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -130,13 +131,13 @@ espacosLocaisRouter.post('/', async c => {
     )
     return c.json(await db.select().from(espacosLocal).where(eq(espacosLocal.id, id)).get(), 201)
   } catch (err: any) {
-    if (err.message?.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local vinculado não existe' }, 400)
     }
-    if (err.message?.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Já existe um espaço ativo com este nome neste Local' }, 409)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -179,12 +180,12 @@ espacosLocaisRouter.patch('/:id', async c => {
     )
     return c.json(await db.select().from(espacosLocal).where(eq(espacosLocal.id, id)).get())
   } catch (err: any) {
-    if (err.message?.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local vinculado não existe' }, 400)
     }
-    if (err.message?.includes('UNIQUE constraint failed')) {
+    if (erroContem(err, 'UNIQUE constraint failed')) {
       return c.json({ error: 'Já existe um espaço ativo com este nome neste Local' }, 409)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })

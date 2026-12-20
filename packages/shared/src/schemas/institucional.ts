@@ -13,7 +13,7 @@ const baseEntity = {
 export const CreateRegionalSchema = z.object({
   ...baseEntity,
 })
-export const UpdateRegionalSchema = CreateRegionalSchema.partial()
+export const UpdateRegionalSchema = CreateRegionalSchema.partial().extend({ ativo: z.boolean().optional() })
 
 export type CreateRegional = z.infer<typeof CreateRegionalSchema>
 export type UpdateRegional = z.infer<typeof UpdateRegionalSchema>
@@ -25,7 +25,7 @@ export const CreateAdministracaoSchema = z.object({
   regionalId: z.string().uuid("regionalId deve ser um UUID válido"),
   ...baseEntity,
 })
-export const UpdateAdministracaoSchema = CreateAdministracaoSchema.partial()
+export const UpdateAdministracaoSchema = CreateAdministracaoSchema.partial().extend({ ativo: z.boolean().optional() })
 
 export type CreateAdministracao = z.infer<typeof CreateAdministracaoSchema>
 export type UpdateAdministracao = z.infer<typeof UpdateAdministracaoSchema>
@@ -54,7 +54,7 @@ export const CreateSetorSchema = z.object({
   ...baseEntity,
   cnpj: cnpjSetor,
 })
-export const UpdateSetorSchema = CreateSetorSchema.partial()
+export const UpdateSetorSchema = CreateSetorSchema.partial().extend({ ativo: z.boolean().optional() })
 
 export type CreateSetor = z.infer<typeof CreateSetorSchema>
 export type UpdateSetor = z.infer<typeof UpdateSetorSchema>
@@ -66,7 +66,7 @@ export const CreateCasaSchema = z.object({
   setorId: z.string().uuid("setorId deve ser um UUID válido"),
   ...baseEntity,
 })
-export const UpdateCasaSchema = CreateCasaSchema.partial()
+export const UpdateCasaSchema = CreateCasaSchema.partial().extend({ ativo: z.boolean().optional() })
 
 export type CreateCasa = z.infer<typeof CreateCasaSchema>
 export type UpdateCasa = z.infer<typeof UpdateCasaSchema>

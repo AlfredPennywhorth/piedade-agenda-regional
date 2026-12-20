@@ -1,3 +1,4 @@
+import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, or, sql, inArray } from 'drizzle-orm'
 import { eventos, convocacoes, convocacaoFuncoes, locais, espacosLocal, membros, casas, setores, administracoes, gruposTrabalho, eventosParticipantesExternos } from '../db/schema'
@@ -360,13 +361,13 @@ eventosRouter.post('/', async (c) => {
     const result = await db.select().from(eventos).where(eq(eventos.id, id)).get()
     return c.json(result, 201)
   } catch (err: any) {
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco (ex: escopo único)' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -663,28 +664,28 @@ eventosRouter.patch('/:id', async (c) => {
     const updated = await db.select().from(eventos).where(eq(eventos.id, id)).get()
     return c.json(updated)
   } catch (err: any) {
-    if (String(err?.message).includes('EVENTO_PONTO_COM_CONVOCACAO_PUBLICADA')) {
+    if (erroContem(err, 'EVENTO_PONTO_COM_CONVOCACAO_PUBLICADA')) {
       return c.json({
         error: 'O Ponto de Atendimento não pode ser alterado porque este evento já possui convocação publicada. Para convocar outro Ponto, defina antes como serão tratadas as confirmações de participação (RSVP), pois elas não são transferidas automaticamente para uma nova reunião. Depois, siga o procedimento institucional de cancelamento da convocação e do evento e de criação de uma nova reunião, preservando o histórico existente.',
         code: 'EVENTO_PONTO_COM_CONVOCACAO_PUBLICADA'
       }, 409)
     }
-    if (String(err?.message).includes('EVENTO_ABRANGENCIA_DESTINO_INVALIDO')) {
+    if (erroContem(err, 'EVENTO_ABRANGENCIA_DESTINO_INVALIDO')) {
       return c.json({ error: 'A alteração do escopo ou destino não é permitida para este evento. Verifique os dados e vínculos existentes.', code: 'EVENTO_ABRANGENCIA_DESTINO_INVALIDO' }, 409)
     }
-    if (String(err?.message).includes('EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO')) {
+    if (erroContem(err, 'EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO')) {
       return c.json({ error: 'Evento com participação confirmada não pode mudar de escopo', code: 'EVENTO_COM_RSVP_CONFIRMADO_NAO_PODE_MUDAR_ESCOPO' }, 409)
     }
-    if (String(err?.message).includes('EVENTO_COM_PORTARIA_NAO_PODE_MUDAR_ESCOPO')) {
+    if (erroContem(err, 'EVENTO_COM_PORTARIA_NAO_PODE_MUDAR_ESCOPO')) {
       return c.json({ error: 'Evento com registros de Portaria ou check-in não pode mudar de escopo', code: 'EVENTO_COM_PORTARIA_NAO_PODE_MUDAR_ESCOPO' }, 409)
     }
-    if (err.message && err.message.includes('FOREIGN KEY constraint failed')) {
+    if (erroContem(err, 'FOREIGN KEY constraint failed')) {
       return c.json({ error: 'Local, Espaço ou Escopo vinculado não existe' }, 400)
     }
-    if (err.message && err.message.includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Violação de regra de negócio no banco (ex: escopo único)' }, 400)
     }
-    return c.json({ error: err.issues || err.message }, 400)
+    return c.json({ error: err.issues || erroPublico(err) }, 400)
   }
 })
 
@@ -764,8 +765,8 @@ eventosRouter.post('/:id/participantes-externos', async c => {
     })
     return c.json({eventoId:id,membroId,status:tipo},201)
   } catch(err:any) {
-    if (String(err?.message).includes('CHECK constraint')) return c.json({error:'Participantes não podem ser incluídos após o início do evento',code:'EVENTO_INICIADO'},409)
-    if (String(err?.message).includes('UNIQUE constraint')) return c.json({error:'Membro já incluído neste evento'},409)
+    if (erroContem(err, 'CHECK constraint')) return c.json({error:'Participantes não podem ser incluídos após o início do evento',code:'EVENTO_INICIADO'},409)
+    if (erroContem(err, 'UNIQUE constraint')) return c.json({error:'Membro já incluído neste evento'},409)
     return c.json({error:'Falha ao incluir participante'},400)
   }
 })
@@ -801,7 +802,7 @@ eventosRouter.patch('/:id/participantes-externos/resposta', async c => {
       contexto: { membroId, resposta },
     })
   } catch (err: any) {
-    if (String(err?.message).includes('CHECK constraint failed')) {
+    if (erroContem(err, 'CHECK constraint failed')) {
       return c.json({ error: 'Este convite já foi respondido', code: 'CONVITE_RESPOSTA_OBSOLETA' }, 409)
     }
     return c.json({ error: 'Não foi possível registrar a resposta', code: 'ERRO_RESPOSTA_CONVITE' }, 400)

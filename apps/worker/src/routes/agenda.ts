@@ -1,3 +1,4 @@
+import { erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, asc, inArray, or, isNotNull } from 'drizzle-orm'
 import {
@@ -435,7 +436,7 @@ agendaRouter.get('/', async (c) => {
 
     return c.json(result, 200)
   } catch (error: any) {
-    return c.json({ error: error.message || 'Falha ao consultar agenda' }, 500)
+    return c.json({ error: erroPublico(error, 'Falha ao consultar agenda') }, 500)
   }
 })
 

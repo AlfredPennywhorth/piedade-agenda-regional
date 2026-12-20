@@ -2,8 +2,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 
+function gitRaw(...args) {
+  return execFileSync('git', args, { encoding: 'utf8' })
+}
 function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8' }).trim()
+  return gitRaw(...args).trim()
 }
 
 const baseRef = process.env.GITHUB_BASE_REF || process.env.PREFLIGHT_BASE || 'develop'
@@ -149,7 +152,79 @@ try {
   // Falha fechada quando identidade ou evento não puderem ser validados.
 }
 
-if (baseRef === 'main' && headRef !== 'develop' && !release430 && !release469 && !release475 && !release482) {
+
+// Exceção estrita para PR #499: backport seletivo da issue #494 diretamente
+// de main. Escopo imutável: 40 arquivos do porte auditado mais este gate e
+// seus testes. Evento GitHub, repositório, branches e diff exato obrigatórios.
+const release499Paths = new Set([
+  'apps/web/src/test/convocacoes.test.tsx',
+  'apps/web/src/test/eventos.test.tsx',
+  'apps/web/src/test/portaria.test.tsx',
+  'apps/web/src/test/series.test.tsx',
+  'apps/worker/package.json',
+  'apps/worker/src/routes/administracoes.ts',
+  'apps/worker/src/routes/agenda.ts',
+  'apps/worker/src/routes/casas.ts',
+  'apps/worker/src/routes/checkin.ts',
+  'apps/worker/src/routes/convocacoes.ts',
+  'apps/worker/src/routes/espacos-locais.ts',
+  'apps/worker/src/routes/evento-refeicoes.ts',
+  'apps/worker/src/routes/eventos.ts',
+  'apps/worker/src/routes/funcoes.ts',
+  'apps/worker/src/routes/grupos_trabalho.ts',
+  'apps/worker/src/routes/locais.ts',
+  'apps/worker/src/routes/membros.ts',
+  'apps/worker/src/routes/portaria-operador-publica.ts',
+  'apps/worker/src/routes/portaria-publica.ts',
+  'apps/worker/src/routes/portaria.ts',
+  'apps/worker/src/routes/regionais.ts',
+  'apps/worker/src/routes/rsvp.ts',
+  'apps/worker/src/routes/series-recorrencia.ts',
+  'apps/worker/src/routes/setores.ts',
+  'apps/worker/src/routes/vinculos_funcionais.ts',
+  'apps/worker/src/security/database-errors.ts',
+  'apps/worker/src/test/database-errors.spec.ts',
+  'apps/worker/src/test/funcoes.spec.ts',
+  'apps/worker/src/test/rsvp.spec.ts',
+  'apps/worker/src/test/series-recorrencia.spec.ts',
+  'package.json',
+  'packages/shared/package.json',
+  'packages/shared/src/schemas/espacos-locais.ts',
+  'packages/shared/src/schemas/eventos.ts',
+  'packages/shared/src/schemas/funcoes.ts',
+  'packages/shared/src/schemas/institucional.ts',
+  'packages/shared/src/schemas/membros.ts',
+  'packages/shared/src/schemas/series.ts',
+  'packages/shared/src/test/partial-update-defaults.spec.ts',
+  'pnpm-lock.yaml',
+  'scripts/preflight.mjs',
+  'scripts/preflight.test.mjs',
+])
+const release499Repo = 'AlfredPennywhorth/piedade-agenda-regional'
+const release499Head = 'release/security-494-main-20261217'
+let release499 = false
+try {
+  const event = process.env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+    : null
+  const pr = event?.pull_request
+  release499 = (
+    process.env.GITHUB_EVENT_NAME === 'pull_request' &&
+    Number(event?.number) === 499 &&
+    Number(pr?.number) === 499 &&
+    process.env.GITHUB_REPOSITORY === release499Repo &&
+    pr?.base?.repo?.full_name === release499Repo &&
+    pr?.head?.repo?.full_name === release499Repo &&
+    pr?.base?.ref === 'main' &&
+    pr?.head?.ref === release499Head &&
+    baseRef === 'main' &&
+    headRef === release499Head
+  )
+} catch {
+  // Evento ilegível ou identidade incompleta nunca libera a exceção.
+}
+
+if (baseRef === 'main' && headRef !== 'develop' && !release430 && !release469 && !release475 && !release482 && !release499) {
   errors.push(`PR para main deve partir de develop; head atual: ${headRef}`)
 }
 if (!['main', 'develop'].includes(baseRef)) {
@@ -157,10 +232,40 @@ if (!['main', 'develop'].includes(baseRef)) {
 }
 
 let changed = []
+let release499Sources = []
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
-  changed = git('diff', '--name-only', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  if (release499) {
+    // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
+    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...HEAD`)
+    if (rawPaths && !rawPaths.endsWith('\0')) throw new Error('Lista de caminhos sem terminador NUL')
+    changed = rawPaths ? rawPaths.slice(0, -1).split('\0') : []
+    if (changed.some(path => !path)) throw new Error('Caminho vazio no diff NUL')
+  } else {
+    changed = git('diff', '--name-only', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  }
+  if (release499) {
+    // Read source and target for rename/copy (including unchanged copy sources).
+    // NUL delimiters ensure filename whitespace cannot spoof status entries.
+    const raw = gitRaw('diff', '--name-status', '-z', '--find-renames',
+      '--find-copies', '--find-copies-harder', `origin/${baseRef}...HEAD`)
+    const tokens = raw.split('\0')
+    if (tokens.pop() !== '') throw new Error('Status diff sem terminador NUL')
+    for (let i = 0; i < tokens.length;) {
+      const status = tokens[i++]
+      if (/^[RC][0-9]{1,3}$/.test(status)) {
+        const source = tokens[i++]
+        const target = tokens[i++]
+        if (!source || !target) throw new Error('Rename/copy sem origem e destino')
+        release499Sources.push({ source, target })
+      } else if (/^[AMDTU]$/.test(status)) {
+        if (!tokens[i++]) throw new Error('Entrada de diff sem caminho')
+      } else {
+        throw new Error('Status diff inesperado: ' + status)
+      }
+    }
+  }
 } catch {
   diffAvailable = false
   errors.push('Não foi possível calcular o diff remoto; o preflight falha fechado para não omitir impacto de deploy ou migration.')
@@ -201,6 +306,23 @@ if (release482) {
       changed.some(path => path.startsWith('apps/worker/drizzle/') ||
         /lgpd|privacidade|termos/i.test(path))) {
     errors.push('PR #482: escopo divergente da lista fechada PA-414 (LGPD/migrations proibidas).')
+  }
+}
+
+
+if (release499) {
+  const isProhibited = path =>
+    path.startsWith('apps/worker/drizzle/') ||
+    /(^|\/)(?:migrations?|lgpd|privacidade|termos)(?:\/|[-_.]|$)/i.test(path)
+  const prohibited = changed.some(isProhibited) ||
+    release499Sources.some(({ source, target }) =>
+      isProhibited(source) || isProhibited(target) ||
+      !release499Paths.has(source) || !release499Paths.has(target))
+  const actualPaths = new Set(changed)
+  if (!diffAvailable || prohibited || actualPaths.size !== release499Paths.size ||
+      changed.length !== release499Paths.size ||
+      changed.some(path => !release499Paths.has(path))) {
+    errors.push('PR #499: escopo divergente dos 42 caminhos permitidos (40 backport + preflight/testes; LGPD/migrations proibidas).')
   }
 }
 
