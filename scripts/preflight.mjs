@@ -2,8 +2,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 
+function gitRaw(...args) {
+  return execFileSync('git', args, { encoding: 'utf8' })
+}
 function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8' }).trim()
+  return gitRaw(...args).trim()
 }
 
 const baseRef = process.env.GITHUB_BASE_REF || process.env.PREFLIGHT_BASE || 'develop'
@@ -233,11 +236,19 @@ let release499Sources = []
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
-  changed = git('diff', '--name-only', ...(release499 ? ['--no-renames'] : []), `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  if (release499) {
+    // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
+    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...HEAD`)
+    if (rawPaths && !rawPaths.endsWith('\0')) throw new Error('Lista de caminhos sem terminador NUL')
+    changed = rawPaths ? rawPaths.slice(0, -1).split('\0') : []
+    if (changed.some(path => !path)) throw new Error('Caminho vazio no diff NUL')
+  } else {
+    changed = git('diff', '--name-only', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
+  }
   if (release499) {
     // Read source and target for rename/copy (including unchanged copy sources).
     // NUL delimiters ensure filename whitespace cannot spoof status entries.
-    const raw = git('diff', '--name-status', '-z', '--find-renames',
+    const raw = gitRaw('diff', '--name-status', '-z', '--find-renames',
       '--find-copies', '--find-copies-harder', `origin/${baseRef}...HEAD`)
     const tokens = raw.split('\0')
     if (tokens.pop() !== '') throw new Error('Status diff sem terminador NUL')
