@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -28,10 +28,25 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     'else if (args[0] === "fetch") process.exit(process.env.MOCK_FETCH_FAIL === "true" ? 1 : 0)',
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
+    '  const nameStatus = args[1] === "--name-status"',
     '  const noRenames = args[2] === "--no-renames"',
-    '  if (args.length !== (noRenames ? 4 : 3) || args[1] !== "--name-only" || args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
-    '  if (noRenames && process.env.MOCK_RENAME_SOURCE) console.log(process.env.MOCK_RENAME_SOURCE)',
-    '  process.stdout.write(process.env.MOCK_CHANGED)',
+    '  if (args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  if (nameStatus) {',
+    '    if (process.env.MOCK_STATUS_FAIL === "true") process.exit(4)',
+    '    if (process.env.MOCK_MALFORMED_STATUS === "true") { process.stdout.write("R100\\0only-one-path\\0"); process.exit(0) }',
+    '    if (args.join(" ").indexOf("--find-copies-harder") === -1) process.exit(5)',
+    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    const target = "apps/worker/src/security/database-errors.ts"',
+    '    for (const path of paths) {',
+    '      if (path === target && process.env.MOCK_RENAME_SOURCE) process.stdout.write("R100\\0" + process.env.MOCK_RENAME_SOURCE + "\\0" + path + "\\0")',
+    '      else if (path === target && process.env.MOCK_COPY_SOURCE) process.stdout.write("C100\\0" + process.env.MOCK_COPY_SOURCE + "\\0" + path + "\\0")',
+    '      else process.stdout.write("M\\0" + path + "\\0")',
+    '    }',
+    '  } else {',
+    '    if (args[1] !== "--name-only" || args.length !== (noRenames ? 4 : 3)) process.exit(3)',
+    '    if (noRenames && process.env.MOCK_RENAME_SOURCE) console.log(process.env.MOCK_RENAME_SOURCE)',
+    '    process.stdout.write(process.env.MOCK_CHANGED)',
+    '  }'
     '}',
     'else if (args[0] === "branch") process.stdout.write(process.env.MOCK_HEAD)',
     'else process.exit(2)',
@@ -57,6 +72,9 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_DIFF_FAIL: String(diffFails),
       MOCK_BASE: base,
       MOCK_RENAME_SOURCE: renameSource ?? '',
+      MOCK_COPY_SOURCE: copySource ?? '',
+      MOCK_STATUS_FAIL: String(statusFails),
+      MOCK_MALFORMED_STATUS: String(malformedStatus),
       MOCK_CHANGED: changes.join('\n'),
       MOCK_HEAD: head,
     }
@@ -555,5 +573,27 @@ test('release #499: SHA, fetch/diff e declaracoes criticas continuam bloqueantes
   ]) {
     const r = release499Scenario(options)
     assert.equal(r.status, 1, JSON.stringify(options) + '\\n' + r.log)
+  }
+})
+
+
+test('release #499: rename de origem fora da lista fechada e copia de migration nao passam', () => {
+  const cases = [
+    { renameSource: 'apps/worker/src/routes/relatorios.ts' },
+    { copySource: 'apps/worker/drizzle/0000.sql' },
+    { copySource: 'apps/web/src/components/lgpd/Termos.tsx' },
+    { copySource: 'apps/worker/src/routes/relatorios.ts' },
+  ]
+  for (const options of cases) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
+    assert.match(r.log, /PR #499: escopo divergente/)
+  }
+})
+test('release #499: status renames/copies ausente ou malformado falha fechado', () => {
+  for (const options of [{ statusFails: true }, { malformedStatus: true }]) {
+    const r = release499Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
+    assert.match(r.log, /Não foi possível calcular o diff remoto/)
   }
 })
