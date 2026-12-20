@@ -16,5 +16,9 @@
   Content-Type: application/manifest+json
   Cache-Control: no-cache
 
+/release-integrity.json
+  Cache-Control: no-store, max-age=0
+  Content-Type: application/json
+
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
