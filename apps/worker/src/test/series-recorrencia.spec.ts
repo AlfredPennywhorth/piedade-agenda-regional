@@ -1087,7 +1087,7 @@ describe('Series Recorrencia API (S05)', () => {
       .run(crypto.randomUUID(), conta.conta_acesso_id, casaA.id)
     const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00' } }),
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00', horarioFim: '12:00' } }),
     })
     expect(resposta.status).toBe(403)
     const apos = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()
