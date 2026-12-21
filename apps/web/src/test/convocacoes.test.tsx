@@ -510,7 +510,7 @@ describe('ConvocacoesView', () => {
     })
 
     it('atualiza as funções da lista ao concluir a adição e a remoção no rascunho', async () => {
-      const funcaoId = '11111111-1111-1111-1111-111111111111'
+      const funcaoId = '11111111-1111-4111-8111-111111111111'
       const vinculo = { id: 'v1', convocacaoId: CONVOCACAO_ID, funcaoId, funcaoNome: 'Músico', createdAt: '2026-09-17' }
       let vinculadas: typeof vinculo[] = []
       vi.mocked(apiClient.fetchWithAuth).mockImplementation(async (url, options) => {
