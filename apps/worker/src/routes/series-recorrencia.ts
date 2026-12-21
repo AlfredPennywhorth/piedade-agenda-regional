@@ -691,7 +691,11 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
         Object.keys(parsed.changes).every((chave) => chave === 'ativo')
 
       if (!apenasDesativacao) {
-        SerieCreate.parse(mergedSerieData)
+        // Series legadas podem conter intervalo > 1; validar campos sem mudar a cadencia persistida.
+        // Alteracoes explicitas do intervalo continuam sujeitas a SerieCreate.
+        SerieCreate.parse(parsed.changes.intervalo === undefined &&
+          Number.isSafeInteger(existingSerie.intervalo) && existingSerie.intervalo > 0
+          ? { ...mergedSerieData, intervalo: 1 } : mergedSerieData)
         if (!(await espacoAtivoPertenceAoLocal(db, mergedSerieData.localId, mergedSerieData.espacoId))) {
           if (await espacoPertenceAoLocal(db, mergedSerieData.localId, mergedSerieData.espacoId)) {
             return c.json({ error: 'O espaço selecionado está inativo', code: 'ESPACO_INATIVO' }, 409)
