@@ -783,6 +783,50 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
           eq(eventos.ativo, true)
         )).all()
 
+        // A autorização da série não basta: THIS pode mover uma exceção
+        // para uma Casa fora do escopo do gestor da série original.
+        const escoposDasOcorrencias = await carregarEscoposAgendaAutorizados(c)
+        if (futuros.some((evento: any) => !serieAutorizadaNoEscopo(evento, escoposDasOcorrencias))) {
+          return c.json({ error: 'Alteração de horário inclui ocorrências fora do escopo autorizado', code: 'FORBIDDEN' }, 403)
+        }
+
+        // Snapshot para verificação *dentro* do batch. Um update THIS intercalado
+        // não pode fazer ALL reescrever uma data que já foi confirmada.
+        const snapshotFuturos = JSON.stringify(futuros.map((evento: any) => ({
+          id: evento.id,
+          inicio: evento.inicioEm,
+          fim: evento.fimEm,
+          updated: evento.updatedAt,
+          origem: evento.recorrenciaOrigemInicioEm,
+          excecao: evento.recorrenciaExcecao ? 1 : 0,
+          regional: evento.regionalId,
+          administracao: evento.administracaoId,
+          setor: evento.setorId,
+          casa: evento.casaId,
+          gt: evento.grupoTrabalhoId,
+        })))
+        const guardaConcorrencia = sql`CASE WHEN
+          (SELECT count(*) FROM eventos e
+           WHERE e.serie_recorrencia_id = ${serieId} AND e.ativo = 1
+             AND e.inicio_em >= ${nowIso}) = ${futuros.length}
+          AND
+          (SELECT count(*) FROM json_each(${snapshotFuturos}) j
+           JOIN eventos e ON e.id = json_extract(j.value, '$.id')
+           WHERE e.serie_recorrencia_id = ${serieId} AND e.ativo = 1
+             AND e.inicio_em IS json_extract(j.value, '$.inicio')
+             AND e.fim_em IS json_extract(j.value, '$.fim')
+             AND e.updated_at IS json_extract(j.value, '$.updated')
+             AND e.recorrencia_origem_inicio_em IS json_extract(j.value, '$.origem')
+             AND e.recorrencia_excecao IS json_extract(j.value, '$.excecao')
+             AND e.regional_id IS json_extract(j.value, '$.regional')
+             AND e.administracao_id IS json_extract(j.value, '$.administracao')
+             AND e.setor_id IS json_extract(j.value, '$.setor')
+             AND e.casa_id IS json_extract(j.value, '$.casa')
+             AND e.grupo_trabalho_id IS json_extract(j.value, '$.gt')) = ${futuros.length}
+          THEN ${nowIso}
+          ELSE json_extract('AGENDAMENTO_CONCORRENTE', '$.erro')
+          END`
+
         const horarios = futuros.map((evento: any) => {
           // Para exceções reagendadas, manter o dia efetivo do evento (não o slot original).
           const dataLocal = getLocalDateFromUtc(evento.inicioEm)
@@ -807,9 +851,10 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
             code: 'HORARIO_REAGENDADO_PASSADO',
           }, 409)
         }
-        await executeAtomic(db, (qdb) => [
+        try {
+          await executeAtomic(db, (qdb) => [
           qdb.update(seriesRecorrencia)
-            .set({ ...parsed.changes, updatedAt: nowIso })
+            .set({ ...parsed.changes, updatedAt: guardaConcorrencia })
             .where(eq(seriesRecorrencia.id, serieId)),
           ...alteradas.map((item: { id: string; inicioEm: string; fimEm: string; anterior: any }) => qdb.update(eventos)
             .set({
@@ -842,6 +887,12 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
             },
           }),
         ])
+        } catch (erro) {
+          if (erro instanceof Error && /malformed JSON/i.test(erro.message)) {
+            return c.json({ error: 'Ocorrência alterada durante a atualização; recarregue a série', code: 'SERIE_CONCORRENTE' }, 409)
+          }
+          throw erro
+        }
         return c.json({
           message: 'Horários futuros da série atualizados sem recriar ocorrências',
           ocorrenciasAtualizadas: alteradas.length,
