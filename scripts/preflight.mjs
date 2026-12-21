@@ -387,8 +387,10 @@ try {
       }
     }
   }
-} catch {
+} catch (erro) {
   diffAvailable = false
+  // Diagnóstico sem conteúdo de credenciais; permanece fail-closed.
+  if (release501 && erro instanceof Error) console.error('Preflight #501: ' + erro.message)
   errors.push('Não foi possível calcular o diff remoto; o preflight falha fechado para não omitir impacto de deploy ou migration.')
 }
 
