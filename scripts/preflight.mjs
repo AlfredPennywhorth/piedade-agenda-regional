@@ -304,6 +304,7 @@ const release501Paths = new Set([
   'scripts/preflight.mjs',
   'scripts/preflight.test.mjs',
 ])
+const release501Base = '3f09717f7ff9e2ed93fd86b5d27280d488e13537'
 const release501Repo = 'AlfredPennywhorth/piedade-agenda-regional'
 const release501Head = 'release/sem-lgpd-importacao-20261221'
 let release501 = false
@@ -337,9 +338,14 @@ if (!['main', 'develop'].includes(baseRef)) {
 let changed = []
 let release499Sources = []
 let release501Sources = []
+let release501BaseMatches = !release501
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
+  if (release501) {
+    // Aceita main avancada somente se a ancestralidade da release continua na base homologada.
+    release501BaseMatches = git('merge-base', `origin/${baseRef}`, 'HEAD') === release501Base
+  }
   if (release499 || release501) {
     // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
     const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...HEAD`)
@@ -443,7 +449,7 @@ if (release501) {
       isForbidden501(source) || isForbidden501(target) ||
       !release501Paths.has(source) || !release501Paths.has(target))
   const unique = new Set(changed)
-  if (!diffAvailable || invalid || unique.size !== release501Paths.size ||
+  if (!diffAvailable || !release501BaseMatches || invalid || unique.size !== release501Paths.size ||
       changed.length !== release501Paths.size ||
       changed.some(path => !release501Paths.has(path))) {
     errors.push('PR #501: escopo divergente dos 74 caminhos exatos (72 portes + preflight/testes; LGPD, migrations, SRE e laboratorios proibidos).')
