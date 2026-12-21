@@ -539,6 +539,18 @@ describe('Eventos pessoais e segregação', () => {
     expect((await (await req(master, '/minha-agenda')).json()) as any[]).toEqual([])
   })
 
+  it('488: convocação publicada e cancelada não reaparece como preparação do autor', async () => {
+    const id = await evento({ casaId: casa }, { criadorMembroId: autor.id })
+    const cid = uuid()
+    await db.insert(s.convocacoes).values({ id: cid, eventoId: id, status: 'RASCUNHO' })
+    const agenda = async () => (await (await req(autor, '/minha-agenda')).json() as any[])
+    expect((await agenda()).find(item => item.evento.id === id)?.emPreparacao).toBe(true)
+    await db.update(s.convocacoes).set({ status: 'PUBLICADA' }).where(eq(s.convocacoes.id, cid))
+    expect((await agenda()).some(item => item.evento.id === id && item.emPreparacao)).toBe(false)
+    await db.update(s.convocacoes).set({ status: 'CANCELADA', ativo: false }).where(eq(s.convocacoes.id, cid))
+    expect((await agenda()).some(item => item.evento.id === id)).toBe(false)
+  })
+
   it('488: prévia de membro ativo não exibe eventos de Casa inativa', async () => {
     const id = await evento({ casaId: casa }, { criadorMembroId: autor.id })
     expect((await (await req(autor, '/minha-agenda')).json() as any[])
