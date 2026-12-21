@@ -817,7 +817,17 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
           casa: evento.casaId,
           gt: evento.grupoTrabalhoId,
         })))
+        // Também validar a série lida antes da consulta de ocorrências.
+        // Uma edição concorrente da regra (inclusive apenas horarioFim) invalida
+        // o cálculo dos horários e deve cancelar integralmente o batch.
         const guardaConcorrencia = sql`CASE WHEN
+          (SELECT count(*) FROM series_recorrencia s
+           WHERE s.id = ${serieId}
+             AND s.horario_inicio IS ${existingSerie.horarioInicio}
+             AND s.horario_fim IS ${existingSerie.horarioFim}
+             AND s.updated_at IS ${existingSerie.updatedAt}
+             AND s.ativo IS ${existingSerie.ativo ? 1 : 0}) = 1
+          AND
           (SELECT count(*) FROM eventos e
            WHERE e.serie_recorrencia_id = ${serieId} AND e.ativo = 1
              AND e.inicio_em >= ${nowIso}) = ${futuros.length}
