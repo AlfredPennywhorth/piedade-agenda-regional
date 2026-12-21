@@ -39,6 +39,7 @@ import { adminAcessosApp } from './routes/admin/acessos'
 import { adminPreCadastrosMinisteriaisApp } from './routes/admin/pre-cadastros-ministeriais'
 import { locaisRouter } from './routes/locais'
 import { espacosLocaisRouter } from './routes/espacos-locais'
+import { importacaoAgendaRouter } from './routes/importacao-agenda'
 import { eventosRouter } from './routes/eventos'
 import { eventoRefeicoesRouter } from './routes/evento-refeicoes'
 import { seriesRecorrenciaRouter } from './routes/series-recorrencia'
@@ -168,6 +169,7 @@ export function createApp(injectedDb?: any, options?: AppOptions) {
   // ============================================================
   app.route('/api/v1/locais', locaisRouter)
   app.route('/api/v1/espacos-locais', espacosLocaisRouter)
+  app.route('/api/v1/importacao-agenda', importacaoAgendaRouter)
   app.route('/api/v1/eventos', eventosRouter)
   app.route('/api/v1/eventos', eventoRefeicoesRouter)
   app.route('/api/v1/series-recorrencia', seriesRecorrenciaRouter)
