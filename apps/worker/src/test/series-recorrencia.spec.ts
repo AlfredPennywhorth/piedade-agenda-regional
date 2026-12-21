@@ -1032,6 +1032,83 @@ describe('Series Recorrencia API (S05)', () => {
     expect(futuro.inicioEm).toBe('2099-10-03T16:00:00.000Z')
   })
 
+
+  it('489: PATCH ALL de horários aceita intervalo legado 2 sem alterar a cadência', async () => {
+    const regionalId = await createRegional()
+    const criado = await req('/api/v1/series-recorrencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...basePayload, regionalId, dataInicio: '2099-11-01', dataFim: '2099-11-08' }),
+    })
+    expect(criado.status).toBe(201)
+    const { serie } = await criado.json()
+    await db.update(seriesRecorrencia).set({ intervalo: 2 }).where(eq(seriesRecorrencia.id, serie.id)).run()
+    const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00', horarioFim: '12:00' } }),
+    })
+    expect(resposta.status).toBe(200)
+    expect(db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get().intervalo).toBe(2)
+  })
+
+  it('487: ALL de horário não atravessa exceção transferida a Casa sem autorização', async () => {
+    const casaA = await db.select().from(casas).get()
+    const casaBId = crypto.randomUUID()
+    await db.insert(casas).values({ id: casaBId, nome: 'Casa B', setorId: casaA.setorId })
+    const criado = await req('/api/v1/series-recorrencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...basePayload, casaId: casaA.id, dataInicio: '2099-11-01', dataFim: '2099-11-03' }),
+    })
+    expect(criado.status).toBe(201)
+    const { serie } = await criado.json()
+    const origem = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()
+    await db.update(eventos).set({ casaId: casaBId, recorrenciaExcecao: true }).where(eq(eventos.id, origem[1].id)).run()
+    const conta = sqlite.prepare('SELECT conta_acesso_id FROM acessos_conta WHERE ativo = 1 LIMIT 1').get() as any
+    sqlite.prepare('UPDATE acessos_conta SET ativo = 0 WHERE conta_acesso_id = ?').run(conta.conta_acesso_id)
+    sqlite.prepare("INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'GESTOR_AGENDA', 'CASA', ?)")
+      .run(crypto.randomUUID(), conta.conta_acesso_id, casaA.id)
+    const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00' } }),
+    })
+    expect(resposta.status).toBe(403)
+    const apos = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()
+    expect(apos.map((e: any) => e.inicioEm)).toEqual(origem.map((e: any) => e.inicioEm))
+    expect(db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get().horarioInicio).toBe('09:00')
+  })
+
+  it('487: ALL falha fechado quando THIS move ocorrência entre leitura e batch', async () => {
+    const regionalId = await createRegional()
+    const criado = await req('/api/v1/series-recorrencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...basePayload, regionalId, dataInicio: '2099-11-01', dataFim: '2099-11-03' }),
+    })
+    expect(criado.status).toBe(201)
+    const { serie } = await criado.json()
+    const alvo = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()[1]
+    const novoInicio = '2099-11-10T17:00:00.000Z'
+    const novoFim = '2099-11-10T18:00:00.000Z'
+    const transactionOriginal = db.transaction.bind(db)
+    let injetado = false
+    db.transaction = (callback: any) => {
+      if (!injetado) {
+        injetado = true
+        sqlite.prepare('UPDATE eventos SET inicio_em=?, fim_em=?, updated_at=? WHERE id=?')
+          .run(novoInicio, novoFim, '2099-10-10T00:00:00.000Z', alvo.id)
+      }
+      return transactionOriginal(callback)
+    }
+    const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00', horarioFim: '12:00' } }),
+    })
+    expect(resposta.status).toBe(409)
+    expect((await resposta.json()).code).toBe('SERIE_CONCORRENTE')
+    const apos = db.select().from(eventos).where(eq(eventos.id, alvo.id)).get()
+    expect(apos.inicioEm).toBe(novoInicio)
+    expect(apos.fimEm).toBe(novoFim)
+    expect(db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get().horarioInicio).toBe('09:00')
+  })
+
   it('487: ALL de horário repetido é idempotente e não renova avisos', async () => {
     const regionalId = await createRegional()
     const criado = await req('/api/v1/series-recorrencia', {
