@@ -244,7 +244,7 @@ async function buscarRegistrosAgenda(db: any, membroId: string): Promise<Registr
         or(eq(eventos.criadorMembroId, membroId), eq(eventos.organizadorMembroId, membroId)),
         sql`NOT EXISTS (
           SELECT 1 FROM convocacoes cp
-          WHERE cp.evento_id = ${eventos.id} AND cp.status = 'PUBLICADA' AND cp.ativo = 1
+          WHERE cp.evento_id = ${eventos.id} AND (cp.status = 'CANCELADA' OR (cp.status = 'PUBLICADA' AND cp.ativo = 1))
         )`,
       )).all()
     : []
