@@ -48,6 +48,7 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
   const [rsvpError, setRsvpError] = useState('')
   const [funcoesConvocadas, setFuncoesConvocadas] = useState<string[]>([])
   const [erroFuncoesConvocadas, setErroFuncoesConvocadas] = useState(false)
+  const [carregandoFuncoesConvocadas, setCarregandoFuncoesConvocadas] = useState(false)
   const [tentativaFuncoes, setTentativaFuncoes] = useState(0)
   const [convidadosConvocacao, setConvidadosConvocacao] = useState<Array<{
     destinatarioId: string
@@ -116,21 +117,25 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
     if (!item.convocacao) {
       setFuncoesConvocadas([])
       setErroFuncoesConvocadas(false)
+      setCarregandoFuncoesConvocadas(false)
       return
     }
     let ativo = true
     setErroFuncoesConvocadas(false)
+    setCarregandoFuncoesConvocadas(true)
     apiClient.fetchWithAuth<Array<{ funcaoNome?: string }>>(`/convocacoes/${item.convocacao.id}/funcoes`)
       .then(itens => {
         if (ativo) {
           setFuncoesConvocadas(itens.map(item => item.funcaoNome).filter((nome): nome is string => !!nome))
           setErroFuncoesConvocadas(false)
+          setCarregandoFuncoesConvocadas(false)
         }
       })
       .catch(() => {
         if (ativo) {
           setFuncoesConvocadas([])
           setErroFuncoesConvocadas(true)
+          setCarregandoFuncoesConvocadas(false)
         }
       })
     return () => { ativo = false }
@@ -528,6 +533,12 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
           <div className="border-t border-slate-100 pt-4">
             <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Vínculo da convocação</h3>
             <p className="font-medium text-slate-900">{item.vinculo.funcaoNome}</p>
+          </div>
+        )}
+
+        {item.convocacao && carregandoFuncoesConvocadas && (
+          <div className="border-t border-slate-100 pt-4" role="status" aria-live="polite">
+            <p className="text-sm text-slate-600">Carregando funções convocadas...</p>
           </div>
         )}
 
