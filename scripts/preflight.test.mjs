@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, statusTarget = null, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, statusTarget = null, mergeBase = '3f09717f7ff9e2ed93fd86b5d27280d488e13537', fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -26,6 +26,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     'const args = process.argv.slice(2)',
     'if (args[0] === "rev-parse") process.stdout.write(process.env.MOCK_ACTUAL_SHA)',
     'else if (args[0] === "fetch") process.exit(process.env.MOCK_FETCH_FAIL === "true" ? 1 : 0)',
+    'else if (args[0] === "merge-base") process.stdout.write(process.env.MOCK_MERGE_BASE)',
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
     '  const nameStatus = args[1] === "--name-status"',
@@ -78,6 +79,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_FETCH_FAIL: String(fetchFails),
       MOCK_DIFF_FAIL: String(diffFails),
       MOCK_BASE: base,
+      MOCK_MERGE_BASE: mergeBase,
       MOCK_RENAME_SOURCE: renameSource ?? '',
       MOCK_COPY_SOURCE: copySource ?? '',
       MOCK_STATUS_TARGET: statusTarget ?? '',
@@ -797,6 +799,11 @@ test('release #501: outras PRs, repo, head, base ou evento rejeitados', () => {
     assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
     assert.match(r.log, /PR para main deve partir de develop/)
   }
+})
+test('release #501: merge-base diferente de 3f09717 falha mesmo com os 74 caminhos iguais', () => {
+  const r = release501Scenario({ mergeBase: 'b'.repeat(40) })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /PR #501: escopo divergente/)
 })
 test('release #501: SHA, diff, NUL e declaracoes de producao continuam bloqueantes', () => {
   for (const changes of [
