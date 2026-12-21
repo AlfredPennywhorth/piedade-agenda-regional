@@ -1050,6 +1050,25 @@ describe('Series Recorrencia API (S05)', () => {
     expect(db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get().intervalo).toBe(2)
   })
 
+  it('487: autor da própria Casa mantém direito de mudar horário de ocorrências da mesma Casa', async () => {
+    const casa = await db.select().from(casas).get()
+    const criado = await req('/api/v1/series-recorrencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...basePayload, casaId: casa.id, dataInicio: '2099-12-01', dataFim: '2099-12-02' }),
+    })
+    expect(criado.status).toBe(201)
+    const { serie } = await criado.json()
+    const conta = sqlite.prepare('SELECT conta_acesso_id FROM acessos_conta WHERE ativo=1 LIMIT 1').get() as any
+    sqlite.prepare('UPDATE acessos_conta SET ativo = 0 WHERE conta_acesso_id = ?').run(conta.conta_acesso_id)
+    sqlite.prepare("INSERT INTO acessos_conta (id, conta_acesso_id, perfil_codigo, escopo_tipo, escopo_id) VALUES (?, ?, 'USUARIO_COMUM', 'CASA', ?)")
+      .run(crypto.randomUUID(), conta.conta_acesso_id, casa.id)
+    const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '11:00', horarioFim: '12:00' } }),
+    })
+    expect(resposta.status).toBe(200)
+  })
+
   it('487: ALL de horário não atravessa exceção transferida a Casa sem autorização', async () => {
     const casaA = await db.select().from(casas).get()
     const casaBId = crypto.randomUUID()
