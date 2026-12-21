@@ -1,3 +1,4 @@
+import { ImportacaoAgenda2027 } from './ImportacaoAgenda2027'
 import { AjudaContextual } from '../ajuda/AjudaContextual'
 import { useState, useEffect, useRef } from 'react'
 import { EventoCreate, EventoUpdate, EventoCreateInput, EventoUpdateInput, SerieCreateInput, LocalCreate, EspacoLocalCreate, createUtcDateFromSaoPaulo, UF_BRASIL, PAISES_ISO } from '@piedade/shared'
@@ -114,6 +115,7 @@ export interface Evento {
 }
 
 export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisualizarGruposAlternativos = false }: { onEventoCriado?: (eventoId: string) => void; onEventoPessoalCriado?: () => void; podeVisualizarGruposAlternativos?: boolean }) {
+  const [importacaoAberta, setImportacaoAberta] = useState(false)
   const [eventos, setEventos] = useState<Evento[]>([])
   
   const [filtros, setFiltros] = useState<{ master: boolean; filtrarEscopo?: boolean; pessoas: { id: string; nome: string }[] }>({ master: false, pessoas: [] })
@@ -1351,6 +1353,17 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
           + Novo Evento
         </button>
       </div>
+
+      {!formOpen && !eventoDetalhe && <div className="space-y-3">
+        <button type="button" aria-expanded={importacaoAberta} aria-controls="painel-importacao-agenda"
+          className="rounded-lg border border-brand-900 text-brand-900 px-4 py-2 text-sm font-semibold"
+          onClick={() => setImportacaoAberta(v => !v)}>
+          {importacaoAberta ? 'Fechar pré-validação' : 'Importar Agenda 2027 (prévia)'}
+        </button>
+        <div id="painel-importacao-agenda" hidden={!importacaoAberta}>
+          {importacaoAberta && <ImportacaoAgenda2027 />}
+        </div>
+      </div>}
 
       {!formOpen && !eventoDetalhe && <div className="flex flex-wrap gap-4 rounded-xl border border-slate-200 bg-white p-4">
         {(filtros.master || filtros.filtrarEscopo) && <>
