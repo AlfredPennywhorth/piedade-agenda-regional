@@ -3,6 +3,8 @@ import { zipSync, strToU8 } from 'fflate'
 import { CABECALHO_AGENDA_2027 } from '@piedade/shared'
 import { ErroLeituraAgenda2027Xlsx, extrairCelulasAgenda2027Xlsx, lerAgenda2027Xlsx } from './importacao-agenda-xlsx'
 
+import fixture from './fixtures/01_agenda_anual_ficticia.json'
+
 const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 const rid = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 const rel = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -26,6 +28,42 @@ describe('leitor XLSX agenda 2027', () => {
     const r = lerAgenda2027Xlsx(workbook())
     expect(r.erros).toEqual([])
     expect(r.registros[0]).toMatchObject({ linha: 6, codigo: 'TESTE-01' })
+  })
+  it('lê os bytes originais da planilha fictícia rejeitada no Beta (Default XML)', () => {
+    const arquivo = Uint8Array.from(atob(fixture.base64), c => c.charCodeAt(0))
+    const resultado = lerAgenda2027Xlsx(arquivo)
+    expect(resultado.erros).toEqual([])
+    expect(resultado.registros.map(r => r.codigo)).toEqual(Array.from({ length: 10 }, (_, i) => 'HML-A' + String(i + 1).padStart(2, '0')))
+  })
+  const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml'
+  const xlsm = 'application/vnd.ms-excel.sheet.macroEnabled.main+xml'
+  const tipoDefault = (tipo: string, extensao = 'xml') => '<Default Extension="' + extensao + '" ContentType="' + tipo + '"/>'
+  const tipoOverride = (tipo: string, parte = '/xl/workbook.xml') => '<Override PartName="' + parte + '" ContentType="' + tipo + '"/>'
+  const comTipos = (declaracoes: string, extras: Record<string, string> = {}) => workbook(undefined, {
+    '[Content_Types].xml': '<Types xmlns="' + ct + '">' + declaracoes + '</Types>',
+    ...extras,
+  })
+  it('aceita Default XML e mantém Override com precedência sobre Default genérico', () => {
+    for (const tipos of [tipoDefault(xlsx), tipoDefault(xlsx, 'XML'), tipoDefault('application/xml') + tipoOverride(xlsx)]) {
+      expect(lerAgenda2027Xlsx(comTipos(tipos)).erros).toEqual([])
+    }
+  })
+  it.each([
+    tipoDefault(xlsm),
+    tipoDefault(xlsx) + tipoOverride(xlsm),
+    tipoDefault(xlsx) + '<Override PartName="/xl/workbook.xml"/>',
+    tipoDefault('application/xml'),
+    '',
+    tipoDefault(xlsx) + tipoDefault(xlsm, 'XML'),
+    tipoOverride(xlsx) + tipoOverride(xlsm, '/XL/WORKBOOK.XML'),
+    '<Default xmlns="urn:estranho" Extension="xml" ContentType="' + xlsx + '"/>',
+  ])('rejeita tipo ausente, estranho, macro ou ambíguo: %s', tipos => {
+    expect(() => lerAgenda2027Xlsx(comTipos(tipos))).toThrow(ErroLeituraAgenda2027Xlsx)
+  })
+  it('mantém bloqueio de VBA, vínculos externos e fórmulas com Default XML', () => {
+    expect(() => lerAgenda2027Xlsx(comTipos(tipoDefault(xlsx), { 'xl/vbaProject.bin': 'fake' }))).toThrow(/Macros/)
+    expect(() => lerAgenda2027Xlsx(comTipos(tipoDefault(xlsx), { '_rels/.rels': '<Relationships xmlns="' + rel + '"><Relationship TargetMode="External" Target="https://example.com"/></Relationships>' }))).toThrow(/externas/)
+    expect(() => lerAgenda2027Xlsx(comTipos(tipoDefault(xlsx), { 'xl/worksheets/sheet2.xml': '<worksheet xmlns="' + ns + '"><sheetData>' + header + '<row r="5"><c r="A5"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>' }))).toThrow(/Fórmulas/)
   })
   it('decodifica ST_Xstring uma única vez em inline, rich, shared e str', () => {
     const row = '<row r="5">' +
