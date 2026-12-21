@@ -1,6 +1,6 @@
 // Exclusivo de testes SQLite. Não constitui migração nem é importado pela API.
 export const TABELAS_VERSIONAMENTO_LAB = [
-  'acessos_conta','contas_acesso','sessoes','ciencias_responsabilidade','ciencias_privacidade',
+  'acessos_conta','contas_acesso','sessoes','ciencias_responsabilidade',
   'perfis_acesso','regionais','administracoes','setores','casas','grupos_trabalho',
   'locais','espacos_local','pontos_atendimento','tipos_reuniao','casas_pontos_excecoes',
   'membros','funcoes','vinculos_funcionais','participacoes_grupos_trabalho',
