@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { convocacaoDestinatarios, eventos, membros } from '../db/schema'
+import { convocacaoDestinatarios, convocacoes, eventos, membros } from '../db/schema'
 
 /**
  * Elegibilidade territorial vigente para projeções operacionais de uma convocação.
@@ -11,7 +11,7 @@ import { convocacaoDestinatarios, eventos, membros } from '../db/schema'
  * Não altera destinatários, evidências, RSVP ou check-ins históricos.
  */
 export function condicaoMembroNoPaDoEvento(
-  eventoId: string | typeof eventos.id,
+  eventoId: string | typeof eventos.id | typeof convocacoes.eventoId,
   membroId: typeof membros.id | typeof convocacaoDestinatarios.membroId,
 ) {
   return sql`EXISTS (
