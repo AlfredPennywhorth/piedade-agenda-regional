@@ -308,6 +308,7 @@ const release501Base = '3f09717f7ff9e2ed93fd86b5d27280d488e13537'
 const release501Repo = 'AlfredPennywhorth/piedade-agenda-regional'
 const release501Head = 'release/sem-lgpd-importacao-20261221'
 let release501 = false
+let release501ActualHeadSha = null
 try {
   const event = process.env.GITHUB_EVENT_PATH
     ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : null
@@ -322,8 +323,10 @@ try {
     pr?.base?.ref === 'main' &&
     pr?.head?.ref === release501Head &&
     baseRef === 'main' &&
-    headRef === release501Head
+    headRef === release501Head &&
+    /^[0-9a-f]{40}$/.test(pr?.head?.sha ?? '')
   )
+  if (release501) release501ActualHeadSha = pr.head.sha
 } catch {
   // Ausencia de evento/identidade ou evento invalido bloqueia a excecao.
 }
@@ -344,7 +347,14 @@ try {
   git('fetch', 'origin', baseRef, '--depth=50')
   if (release501) {
     // Aceita main avancada somente se a ancestralidade da release continua na base homologada.
-    release501BaseMatches = git('merge-base', `origin/${baseRef}`, 'HEAD') === release501Base
+    // Em pull_request HEAD e sintético. Ler o SHA real do evento
+    // autenticado, buscar esse commit e verificar sua ancestralidade.
+    // Falha de fetch, SHA/identidade divergente ou histórico raso bloqueia.
+    git('fetch', 'origin', release501ActualHeadSha, '--depth=100')
+    if (git('rev-parse', 'FETCH_HEAD') !== release501ActualHeadSha) {
+      throw new Error('SHA da release não corresponde ao commit buscado')
+    }
+    release501BaseMatches = git('merge-base', `origin/${baseRef}`, release501ActualHeadSha) === release501Base
   }
   if (release499 || release501) {
     // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
