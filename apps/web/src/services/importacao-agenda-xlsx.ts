@@ -6,6 +6,7 @@ const MAX_TOTAL = 20 * 1024 * 1024
 const MAX_PART = 8 * 1024 * 1024
 const MAX_ENTRIES = 128
 const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+const CT = 'http://schemas.openxmlformats.org/package/2006/content-types'
 const REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 const RID = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 type Cell = string | number | null
@@ -148,8 +149,13 @@ export function extrairCelulasAgenda2027Xlsx(data: Uint8Array) {
     const root = xml(bytes, REL, 'Relationships')
     if (children(root, 'Relationship', REL).some(r => r.getAttribute('TargetMode')?.toLowerCase() === 'external')) fail('Relações externas não permitidas')
   }
-  const types = readPart(p, '[Content_Types].xml', 'http://schemas.openxmlformats.org/package/2006/content-types', 'Types')
-  const mainType = Array.from(types.children).find(e => e.getAttribute('PartName') === '/xl/workbook.xml')?.getAttribute('ContentType')
+  const types = readPart(p, '[Content_Types].xml', CT, 'Types')
+  // OPC: Override da parte tem precedência; Default da extensão só se aplica
+  // quando não houver Override. Declarações ambíguas são rejeitadas.
+  const overrides = children(types, 'Override', CT).filter(e => e.getAttribute('PartName')?.toLowerCase() === '/xl/workbook.xml')
+  const defaults = children(types, 'Default', CT).filter(e => e.getAttribute('Extension')?.toLowerCase() === 'xml')
+  if (overrides.length > 1 || defaults.length > 1) fail('Tipos de conteúdo XLSX ambíguos')
+  const mainType = (overrides[0] ?? defaults[0])?.getAttribute('ContentType')
   if (mainType !== 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml') fail('Somente XLSX sem macros é aceito')
   const wb = readPart(p, 'xl/workbook.xml', NS, 'workbook')
   const date1904 = children(wb, 'workbookPr')[0]?.getAttribute('date1904')
