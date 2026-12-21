@@ -350,7 +350,7 @@ try {
     // Em pull_request HEAD e sintético. Ler o SHA real do evento
     // autenticado, buscar esse commit e verificar sua ancestralidade.
     // Falha de fetch, SHA/identidade divergente ou histórico raso bloqueia.
-    git('fetch', 'origin', release501ActualHeadSha, '--depth=100')
+    git('fetch', 'origin', release501ActualHeadSha, '--depth=250')
     if (git('rev-parse', 'FETCH_HEAD') !== release501ActualHeadSha) {
       throw new Error('SHA da release não corresponde ao commit buscado')
     }
