@@ -435,9 +435,9 @@ if (release499) {
 if (release501) {
   const isForbidden501 = path =>
     path.startsWith('apps/worker/drizzle/') ||
-    /(^|\\/)(?:migrations?|lgpd|privacidade|termos|ciencias_privacidade|release-integrity)(?:\\/|[-_.]|$)/i.test(path) ||
+    /(^|\/)(?:migrations?|lgpd|privacidade|termos|ciencias_privacidade|release-integrity)(?:\/|[-_.]|$)/i.test(path) ||
     /0053/i.test(path) ||
-    /^\\.github\\/workflows\\/(?:lab-d1-importacao-493|lab-importacao-492|deploy-pages-beta)\\.yml$/i.test(path)
+    /^\.github\/workflows\/(?:lab-d1-importacao-493|lab-importacao-492|deploy-pages-beta)\.yml$/i.test(path)
   const invalid = changed.some(isForbidden501) ||
     release501Sources.some(({ source, target }) =>
       isForbidden501(source) || isForbidden501(target) ||
