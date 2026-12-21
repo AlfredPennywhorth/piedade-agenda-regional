@@ -786,7 +786,19 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
         // A autorização da série não basta: THIS pode mover uma exceção
         // para uma Casa fora do escopo do gestor da série original.
         const escoposDasOcorrencias = await carregarEscoposAgendaAutorizados(c)
-        if (futuros.some((evento: any) => !serieAutorizadaNoEscopo(evento, escoposDasOcorrencias))) {
+        // Preservar o acesso de autor/organizador da própria Casa, já admitido
+        // por podeGerenciarSerie, sem estendê-lo a exceções deslocadas.
+        const atorId = c.get('membroId')
+        const criadorDaSerie = await recuperarCriadorDaSerie(db, serieId)
+        const atorDaCasa = atorId && existingSerie.casaId &&
+          (atorId === criadorDaSerie || atorId === existingSerie.organizadorMembroId)
+          ? await db.select({ casaId: membros.casaId, ativo: membros.ativo })
+              .from(membros).where(eq(membros.id, atorId)).get()
+          : null
+        const autorDaCasa = !!atorDaCasa?.ativo && atorDaCasa.casaId === existingSerie.casaId
+        if (futuros.some((evento: any) =>
+          !serieAutorizadaNoEscopo(evento, escoposDasOcorrencias) &&
+          !(autorDaCasa && evento.casaId === existingSerie.casaId))) {
           return c.json({ error: 'Alteração de horário inclui ocorrências fora do escopo autorizado', code: 'FORBIDDEN' }, 403)
         }
 
