@@ -1128,6 +1128,40 @@ describe('Series Recorrencia API (S05)', () => {
     expect(db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get().horarioInicio).toBe('09:00')
   })
 
+  it('501: ALL rejeita regra de série alterada após leitura sem gravar ocorrências ou auditoria', async () => {
+    const regionalId = await createRegional()
+    const criado = await req('/api/v1/series-recorrencia', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...basePayload, regionalId, dataInicio: '2099-11-11', dataFim: '2099-11-12' }),
+    })
+    expect(criado.status).toBe(201)
+    const { serie } = await criado.json()
+    const originais = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()
+    const originalTransaction = db.transaction.bind(db)
+    let intercalou = false
+    db.transaction = (callback: any) => {
+      if (!intercalou) {
+        intercalou = true
+        // Uma operação B altera a regra após A ler existingSerie; o batch
+        // de A precisa recusar inclusive quando as ocorrências não mudaram.
+        sqlite.prepare('UPDATE series_recorrencia SET horario_fim = ?, updated_at = ? WHERE id = ?')
+          .run('12:00', '2099-11-10T00:00:00.000Z', serie.id)
+      }
+      return originalTransaction(callback)
+    }
+    const resposta = await req(`/api/v1/series-recorrencia/${serie.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updateMode: 'ALL', changes: { horarioInicio: '08:00' } }),
+    })
+    expect(resposta.status).toBe(409)
+    expect(await resposta.json()).toMatchObject({ code: 'SERIE_CONCORRENTE' })
+    const serieApos = db.select().from(seriesRecorrencia).where(eq(seriesRecorrencia.id, serie.id)).get()
+    expect(serieApos.horarioInicio).toBe(basePayload.horarioInicio)
+    expect(serieApos.horarioFim).toBe('12:00')
+    const eventosApos = db.select().from(eventos).where(eq(eventos.serieRecorrenciaId, serie.id)).all()
+    expect(eventosApos).toEqual(originais)
+  })
+
   it('487: ALL de horário repetido é idempotente e não renova avisos', async () => {
     const regionalId = await createRegional()
     const criado = await req('/api/v1/series-recorrencia', {
