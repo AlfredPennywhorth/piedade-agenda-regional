@@ -89,5 +89,5 @@ export async function ensaioInstitucional(binding: D1Database, ddl: string[]) {
   const paridadeInstitucional = await ensaiarParidadeInstitucional(drizzle(binding))
   assert((await binding.prepare('PRAGMA foreign_key_check').all()).results.length===0,'Integridade após paridade')
   const cargaPublico = ensaiarCargaPublicoImportacao()
-  return {cargaPublico,paridadeInstitucional,autorizacaoReal,concorrenciaVersionada:true,ok:true,tabelas:28,gatilhos:84,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
+  return {cargaPublico,paridadeInstitucional,autorizacaoReal,concorrenciaVersionada:true,ok:true,tabelas:28,gatilhos:81,contagem:antes,replay:true,rollback:true,codigos:2,duplicidadeEntreLotes:true,reciboObsoletoRejeitado:true,integridadeReferencial:true}
 }
