@@ -46,6 +46,10 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
   
   const [isLoadingRsvp, setIsLoadingRsvp] = useState(false)
   const [rsvpError, setRsvpError] = useState('')
+  const [funcoesConvocadas, setFuncoesConvocadas] = useState<string[]>([])
+  const [erroFuncoesConvocadas, setErroFuncoesConvocadas] = useState(false)
+  const [carregandoFuncoesConvocadas, setCarregandoFuncoesConvocadas] = useState(false)
+  const [tentativaFuncoes, setTentativaFuncoes] = useState(0)
   const [convidadosConvocacao, setConvidadosConvocacao] = useState<Array<{
     destinatarioId: string
     membroId: string
@@ -108,6 +112,34 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
       ativo = false
     }
   }, [item.convocacao?.id])
+
+  useEffect(() => {
+    if (!item.convocacao) {
+      setFuncoesConvocadas([])
+      setErroFuncoesConvocadas(false)
+      setCarregandoFuncoesConvocadas(false)
+      return
+    }
+    let ativo = true
+    setErroFuncoesConvocadas(false)
+    setCarregandoFuncoesConvocadas(true)
+    apiClient.fetchWithAuth<Array<{ funcaoNome?: string }>>(`/convocacoes/${item.convocacao.id}/funcoes`)
+      .then(itens => {
+        if (ativo) {
+          setFuncoesConvocadas(itens.map(item => item.funcaoNome).filter((nome): nome is string => !!nome))
+          setErroFuncoesConvocadas(false)
+          setCarregandoFuncoesConvocadas(false)
+        }
+      })
+      .catch(() => {
+        if (ativo) {
+          setFuncoesConvocadas([])
+          setErroFuncoesConvocadas(true)
+          setCarregandoFuncoesConvocadas(false)
+        }
+      })
+    return () => { ativo = false }
+  }, [item.convocacao?.id, tentativaFuncoes])
 
   const handleClose = () => {
     if (dialogRef.current) {
@@ -233,7 +265,7 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
   const isPresentialOrHybrid = item.evento.modalidade === 'PRESENCIAL' || item.evento.modalidade === 'HIBRIDO'
 
   const handleShareWhatsApp = () => {
-    const texto = `*[Agenda Regional]* ${item.evento.titulo}\nData: ${dateStr} às ${timeInicio}${destinoExterno ? `\nDestino: ${destinoExterno}` : item.local?.nome ? `\nLocal: ${item.local.nome}` : ''}${item.espaco?.nome ? `\nEspaço: ${item.espaco.nome}` : ''}\n\nAcesse a agenda para confirmar sua presença.`
+    const texto = `*[Agenda Regional]* ${item.evento.titulo}\nData: ${dateStr} às ${timeInicio}${destinoExterno ? `\nDestino: ${destinoExterno}` : item.local?.nome ? `\nLocal: ${item.local.nome}` : ''}${item.espaco?.nome ? `\nEspaço: ${item.espaco.nome}` : ''}\n\n${item.emPreparacao ? 'Evento em preparação, ainda sem convocação publicada. Esta informação não constitui convite nem permite confirmar presença.' : 'Acesse a agenda para confirmar sua presença.'}`
     const url = `https://wa.me/?text=${encodeURIComponent(texto)}`
     window.open(url, '_blank', 'noopener,noreferrer')
   }
@@ -268,6 +300,7 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 text-slate-800">
+        <p data-screen-code="AGD-SHR-007" className="text-right text-xs text-slate-500">Tela AGD-SHR-007</p>
         <AjudaContextual />
         {reconfirmacaoPendente && item.evento.agendaAviso && (
           <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950" role="alert">
@@ -503,6 +536,29 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
           </div>
         )}
 
+        {item.convocacao && carregandoFuncoesConvocadas && (
+          <div className="border-t border-slate-100 pt-4" role="status" aria-live="polite">
+            <p className="text-sm text-slate-600">Carregando funções convocadas...</p>
+          </div>
+        )}
+
+        {item.convocacao && erroFuncoesConvocadas && (
+          <div className="border-t border-slate-100 pt-4" role="alert">
+            <p className="text-sm text-amber-800">Não foi possível carregar as funções convocadas.</p>
+            <button type="button" className="mt-2 rounded border border-slate-300 px-3 py-2 text-sm"
+              onClick={() => setTentativaFuncoes(tentativa => tentativa + 1)}>
+              Tentar novamente
+            </button>
+          </div>
+        )}
+
+        {funcoesConvocadas.length > 0 && (
+          <div className="border-t border-slate-100 pt-4">
+            <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Funções convocadas</h3>
+            <p className="font-medium text-slate-900">{funcoesConvocadas.join(', ')}</p>
+          </div>
+        )}
+
         {item.convocacao?.observacoes && (
           <div className="border-t border-slate-100 pt-4">
             <h3 className="text-sm font-semibold text-slate-500 uppercase tracking-wider mb-2">Observações</h3>
@@ -585,7 +641,8 @@ export function EventoDetalhe({ item, onClose, onRsvpUpdated, onExternalResponse
           </div>
         )}
 
-        {item.evento.pessoal && <p className="rounded-lg bg-brand-50 p-4 text-sm text-brand-800">Evento Próprio — já incluído na sua agenda.</p>}
+        {item.emPreparacao && <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700" role="status">Em preparação — evento criado, mas ainda sem convocação publicada. Esta visualização não representa convocação nem confirmação de presença.</p>}
+      {item.evento.pessoal && <p className="rounded-lg bg-brand-50 p-4 text-sm text-brand-800">Evento Próprio — já incluído na sua agenda.</p>}
 
         {item.evento.refeicoesOferecidas && item.evento.refeicoesOferecidas.length > 0 && (
           <div className="border-t border-slate-100 pt-4">

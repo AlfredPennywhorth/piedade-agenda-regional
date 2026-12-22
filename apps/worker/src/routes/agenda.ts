@@ -1,6 +1,6 @@
 import { erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
-import { eq, and, asc, inArray, or, isNotNull } from 'drizzle-orm'
+import { eq, and, asc, inArray, or, isNotNull, sql } from 'drizzle-orm'
 import {
   eventos,
   membros,
@@ -19,13 +19,12 @@ import {
 import { authMiddleware, Variables } from '../middleware/auth'
 import { executeAtomic } from '../db/batch'
 import { condicaoMembroNoPaDoEvento } from '../services/projecao-convocacao-pa'
+import { JANELA_TRANSICAO_MINUTOS, JANELA_TRANSICAO_MS, tipoConflitoTemporal, saoReunioesAlternativas } from '../services/conflitos-agenda'
 
 export const agendaRouter = new Hono<{ Variables: Variables }>()
 
 agendaRouter.use('*', authMiddleware)
 
-const JANELA_TRANSICAO_MINUTOS = 60
-const JANELA_TRANSICAO_MS = JANELA_TRANSICAO_MINUTOS * 60 * 1000
 
 const MAX_IDS_POR_CONSULTA = 80
 
@@ -90,28 +89,7 @@ type RegistroAgenda = {
   checkin: any
   participacao?: { status: string; membroId: string } | null
   foraDoPa?: number
-}
-
-function tipoConflito(a: RegistroAgenda, b: RegistroAgenda): 'SOBREPOSICAO' | 'PROXIMIDADE' | null {
-  const inicioA = new Date(a.evento.inicioEm).getTime()
-  const fimA = new Date(a.evento.fimEm).getTime()
-  const inicioB = new Date(b.evento.inicioEm).getTime()
-  const fimB = new Date(b.evento.fimEm).getTime()
-
-  if (inicioA < fimB && inicioB < fimA) return 'SOBREPOSICAO'
-
-  // Eventos presenciais consecutivos no mesmo local não exigem deslocamento.
-  // Uma sobreposição real continua sendo conflito, inclusive no mesmo local.
-  if (a.evento.modalidade !== 'ONLINE' && b.evento.modalidade !== 'ONLINE' &&
-    a.evento.localId && a.evento.localId === b.evento.localId) return null
-
-  const distancia = inicioB >= fimA
-    ? inicioB - fimA
-    : inicioA >= fimB
-      ? inicioA - fimB
-      : 0
-
-  return distancia <= JANELA_TRANSICAO_MS ? 'PROXIMIDADE' : null
+  emPreparacao?: boolean
 }
 
 function montarMapaConflitos(records: RegistroAgenda[]) {
@@ -120,7 +98,8 @@ function montarMapaConflitos(records: RegistroAgenda[]) {
   const ativos = records.filter(record =>
     record.rsvp?.resposta !== 'NAO_PARTICIPAREI' &&
     record.participacao?.status !== 'RECUSADO' &&
-    !record.foraDoPa
+    !record.foraDoPa &&
+    !record.emPreparacao
   )
   const mapa = new Map<string, Array<{ eventoId: string; tipo: 'SOBREPOSICAO' | 'PROXIMIDADE' }>>()
 
@@ -136,13 +115,8 @@ function montarMapaConflitos(records: RegistroAgenda[]) {
       // não compromissos cumulativos. Sem grupo explícito, mantêm os conflitos normais.
       const atual = ativos[i].evento
       const seguinte = ativos[j].evento
-      if (atual.grupoEquivalenciaId &&
-        atual.grupoEquivalenciaId === seguinte.grupoEquivalenciaId &&
-        atual.pontoAtendimentoId && seguinte.pontoAtendimentoId &&
-        atual.pontoAtendimentoId !== seguinte.pontoAtendimentoId &&
-        atual.tipoReuniaoId && atual.tipoReuniaoId === seguinte.tipoReuniaoId &&
-        atual.setorId && atual.setorId === seguinte.setorId) continue
-      const tipo = tipoConflito(ativos[i], ativos[j])
+      if (saoReunioesAlternativas(atual, seguinte)) continue
+      const tipo = tipoConflitoTemporal(atual, seguinte)
       if (!tipo) continue
 
       const aId = ativos[i].evento.id
@@ -194,7 +168,7 @@ async function buscarRegistrosAgenda(db: any, membroId: string): Promise<Registr
   // O SELECT principal já tem muitas colunas (evento, convocação, local etc.).
   // A coluna calculada foraDoPa excedia o limite de colunas do D1.
   // Buscar o PA atual da Casa em consulta separada, de apenas uma coluna.
-  const casaAtual = await db.select({ pontoAtendimentoId: casas.pontoAtendimentoId })
+  const casaAtual = await db.select({ casaId: membros.casaId, membroAtivo: membros.ativo, casaAtiva: casas.ativo, pontoAtendimentoId: casas.pontoAtendimentoId })
     .from(membros)
     .innerJoin(casas, eq(casas.id, membros.casaId))
     .where(eq(membros.id, membroId))
@@ -254,6 +228,26 @@ async function buscarRegistrosAgenda(db: any, membroId: string): Promise<Registr
     .leftJoin(espacosLocal, eq(eventos.espacoId, espacosLocal.id))
     .where(and(eq(eventos.pessoal, true), eq(eventos.criadorMembroId, membroId), eq(eventos.ativo, true)))
     .all()
+  // Prévia estritamente pessoal ao autor/organizador da própria Casa:
+  // não concede convocação, RSVP ou visibilidade a outros membros.
+  // Se houver convocação publicada, apenas o fluxo de destinatários decide a agenda.
+  const emPreparacao = casaAtual?.membroAtivo && casaAtual?.casaAtiva && casaAtual?.casaId
+    ? await db.select({ evento: eventos, local: locais, espaco: espacosLocal })
+      .from(eventos)
+      .leftJoin(locais, eq(eventos.localId, locais.id))
+      .leftJoin(espacosLocal, eq(eventos.espacoId, espacosLocal.id))
+      .where(and(
+        eq(eventos.ativo, true),
+        eq(eventos.pessoal, false),
+        eq(eventos.abrangencia, 'TERRITORIAL'),
+        eq(eventos.casaId, casaAtual.casaId),
+        or(eq(eventos.criadorMembroId, membroId), eq(eventos.organizadorMembroId, membroId)),
+        sql`NOT EXISTS (
+          SELECT 1 FROM convocacoes cp
+          WHERE cp.evento_id = ${eventos.id} AND (cp.status = 'CANCELADA' OR (cp.status = 'PUBLICADA' AND cp.ativo = 1))
+        )`,
+      )).all()
+    : []
   const participacoesExternas = await db.select({
     evento: eventos, local: locais, espaco: espacosLocal,
     participacao: eventosParticipantesExternos,
@@ -264,7 +258,10 @@ async function buscarRegistrosAgenda(db: any, membroId: string): Promise<Registr
     .leftJoin(espacosLocal, eq(eventos.espacoId, espacosLocal.id))
     .where(and(eq(eventosParticipantesExternos.membroId, membroId), eq(eventos.ativo, true), inArray(eventos.abrangencia, ['NACIONAL', 'INTERNACIONAL'])))
     .all()
-  const registros = [...convocados, ...pessoais.map((record: any) => ({
+  const registros = [...convocados, ...emPreparacao.map((record: any) => ({
+    ...record, convocacao: null, destinatario: null, rsvp: null, checkin: null,
+    emPreparacao: true,
+  })), ...pessoais.map((record: any) => ({
     ...record, convocacao: null, destinatario: null, rsvp: null, checkin: null,
   })), ...participacoesExternas.map((record: any) => ({
     ...record, convocacao: null, destinatario: null,
@@ -389,6 +386,7 @@ agendaRouter.get('/', async (c) => {
           refeicoesOferecidas: eventoMeals,
         },
         convocacao: record.convocacao,
+        emPreparacao: record.emPreparacao === true,
         local: record.local,
         espaco: record.espaco,
         destinatarioId: record.destinatario?.id ?? null,

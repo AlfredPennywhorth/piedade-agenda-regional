@@ -16,6 +16,7 @@ interface ConvocacaoFuncao {
   convocacaoId: string
   funcaoId: string
   createdAt: string
+  funcaoNome?: string
 }
 
 interface ConvocacaoFuncoesModalProps {
@@ -192,6 +193,7 @@ export function ConvocacaoFuncoesModal({ convocacaoId, onClose, returnFocusRef }
         </div>
 
         <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <p data-screen-code="AGD-ADM-062" className="mb-3 text-right text-xs text-slate-500">Tela AGD-ADM-062</p>
           {erro && (
             <div role="alert" className="mb-4 bg-red-50 text-red-700 p-3 rounded-lg border border-red-200 text-sm">
               {erro}
@@ -213,7 +215,7 @@ export function ConvocacaoFuncoesModal({ convocacaoId, onClose, returnFocusRef }
                     {funcoesVinculadas.map((vinculo) => (
                       <li key={vinculo.id} className="flex min-w-0 items-center justify-between gap-2 bg-white p-3 hover:bg-slate-50">
                         <span className="min-w-0 break-words text-sm font-medium text-slate-800">
-                          {getNomeFuncao(vinculo.funcaoId)}
+                          {vinculo.funcaoNome || getNomeFuncao(vinculo.funcaoId)}
                         </span>
                         <button
                           onClick={() => handleRemover(vinculo.funcaoId)}

@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], syntheticChanges = changes, renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, statusTarget = null, mergeBase = '3f09717f7ff9e2ed93fd86b5d27280d488e13537', syntheticMergeBase = 'f'.repeat(40), fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -24,22 +24,36 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
   writeFileSync(stub, [
     '#!/usr/bin/env node',
     'const args = process.argv.slice(2)',
-    'if (args[0] === "rev-parse") process.stdout.write(process.env.MOCK_ACTUAL_SHA)',
-    'else if (args[0] === "fetch") process.exit(process.env.MOCK_FETCH_FAIL === "true" ? 1 : 0)',
+    'const { appendFileSync } = require("node:fs")',
+    'if (args[0] === "rev-parse") process.stdout.write(args[1] === "FETCH_HEAD" ? process.env.MOCK_FETCHED_HEAD : process.env.MOCK_ACTUAL_SHA)',
+    'else if (args[0] === "fetch") {',
+    '  if (process.env.MOCK_FETCH_FAIL === "true") process.exit(1)',
+    '  if (args.includes(process.env.MOCK_RELEASE_HEAD_SHA) && !args.includes("--depth=250")) process.exit(7)',
+    '}',
+    'else if (args[0] === "merge-base") {',
+    '  const sha = process.env.MOCK_RELEASE_HEAD_SHA',
+    '  process.stdout.write(args[2] === sha ? process.env.MOCK_MERGE_BASE : process.env.MOCK_SYNTHETIC_MERGE_BASE)',
+    '}',
     'else if (args[0] === "diff") {',
     '  if (process.env.MOCK_DIFF_FAIL === "true") process.exit(1)',
     '  const nameStatus = args[1] === "--name-status"',
     '  const nameOnly = args[1] === "--name-only"',
     '  const nul = args.includes("-z")',
     '  const noRenames = args.includes("--no-renames")',
-    '  if (args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  const range = "origin/" + process.env.MOCK_BASE + "..."',
+    '  const diffHead = args.at(-1)',
+    '  const realHead = range + process.env.MOCK_RELEASE_HEAD_SHA',
+    '  const is501 = process.env.MOCK_HEAD === "release/sem-lgpd-importacao-20261221"',
+    '  if (diffHead !== range + "HEAD" && !(is501 && diffHead === realHead)) process.exit(3)',
+    '  appendFileSync(process.env.MOCK_DIFF_REFS, args[1] + " " + diffHead + "\\n")',
+    '  const diffPaths = diffHead === realHead ? process.env.MOCK_CHANGED : process.env.MOCK_SYNTHETIC_CHANGED',
     '  if (nameStatus) {',
     '    if (!nul) process.exit(6)',
     '    if (process.env.MOCK_STATUS_FAIL === "true") process.exit(4)',
     '    if (process.env.MOCK_MALFORMED_STATUS === "true") { process.stdout.write("R100\\0only-one-path\\0"); process.exit(0) }',
     '    if (!args.includes("--find-copies-harder")) process.exit(5)',
-    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
-    '    const target = "apps/worker/src/security/database-errors.ts"',
+    '    const paths = diffPaths.split("\\n").filter(Boolean)',
+    '    const target = process.env.MOCK_STATUS_TARGET || "apps/worker/src/security/database-errors.ts"',
     '    for (const path of paths) {',
     '      if (path === target && process.env.MOCK_RENAME_SOURCE) process.stdout.write("R100\\0" + process.env.MOCK_RENAME_SOURCE + "\\0" + path + "\\0")',
     '      else if (path === target && process.env.MOCK_COPY_SOURCE) process.stdout.write("C100\\0" + process.env.MOCK_COPY_SOURCE + "\\0" + path + "\\0")',
@@ -48,7 +62,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     '  } else if (nameOnly) {',
     '    if (noRenames && !nul) process.exit(6)',
     '    if (!noRenames && nul) process.exit(6)',
-    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    const paths = diffPaths.split("\\n").filter(Boolean)',
     '    if (noRenames && process.env.MOCK_RENAME_SOURCE) paths.unshift(process.env.MOCK_RENAME_SOURCE)',
     '    const separator = nul ? "\\0" : "\\n"',
     '    process.stdout.write(paths.join(separator) + (paths.length ? separator : ""))',
@@ -64,6 +78,8 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     mkdirSync(resolve(path, '..'), { recursive: true })
     writeFileSync(path, declarations.filter(x => x !== omitDeclaration).join('\n'))
   }
+  const diffRefsPath = join(dir, 'diff-refs')
+  writeFileSync(diffRefsPath, '')
   const outputPath = join(dir, 'github-output')
   const eventPath = join(dir, 'github-event.json')
   if (githubEvent || rawEvent !== null) writeFileSync(eventPath, rawEvent ?? JSON.stringify(githubEvent))
@@ -78,12 +94,19 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_FETCH_FAIL: String(fetchFails),
       MOCK_DIFF_FAIL: String(diffFails),
       MOCK_BASE: base,
+      MOCK_MERGE_BASE: mergeBase,
+      MOCK_SYNTHETIC_MERGE_BASE: syntheticMergeBase,
+      MOCK_RELEASE_HEAD_SHA: sha,
+      MOCK_FETCHED_HEAD: sha,
       MOCK_RENAME_SOURCE: renameSource ?? '',
       MOCK_COPY_SOURCE: copySource ?? '',
+      MOCK_STATUS_TARGET: statusTarget ?? '',
       MOCK_STATUS_FAIL: String(statusFails),
       MOCK_MALFORMED_NAMES: String(malformedNames),
       MOCK_MALFORMED_STATUS: String(malformedStatus),
       MOCK_CHANGED: changes.join('\n'),
+      MOCK_SYNTHETIC_CHANGED: syntheticChanges.join('\n'),
+      MOCK_DIFF_REFS: diffRefsPath,
       MOCK_HEAD: head,
     }
     if (githubEvent || rawEvent !== null) {
@@ -102,6 +125,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     const result = spawnSync(process.execPath, [script], { cwd: dir, env, encoding: 'utf8' })
     return {
       status: result.status,
+      diffRefs: readFileSync(diffRefsPath, 'utf8').split('\n').filter(Boolean),
       log: (result.stdout || '') + (result.stderr || ''),
       outputs: output ? readFileSync(outputPath, 'utf8') : '',
     }
@@ -619,4 +643,250 @@ test('release #499: lista --name-only -z sem NUL final falha fechada', () => {
   const r = release499Scenario({ malformedNames: true })
   assert.equal(r.status, 1, r.log)
   assert.match(r.log, /Não foi possível calcular o diff remoto/)
+})
+
+const release501Repo = 'AlfredPennywhorth/piedade-agenda-regional'
+const release501Head = 'release/sem-lgpd-importacao-20261221'
+const release501Paths = [
+  'apps/web/package.json',
+  'apps/web/src/components/agenda/EventCard.tsx',
+  'apps/web/src/components/agenda/EventoDetalhe.tsx',
+  'apps/web/src/components/agenda/types.ts',
+  'apps/web/src/components/convocacoes/ConvocacaoFuncoesModal.tsx',
+  'apps/web/src/components/convocacoes/ConvocacoesView.tsx',
+  'apps/web/src/components/eventos/EventosView.tsx',
+  'apps/web/src/components/eventos/ImportacaoAgenda2027.tsx',
+  'apps/web/src/components/series/SerieFormModal.tsx',
+  'apps/web/src/components/series/SeriesView.tsx',
+  'apps/web/src/services/fixtures/01_agenda_anual_ficticia.json',
+  'apps/web/src/services/importacao-agenda-xlsx.test.ts',
+  'apps/web/src/services/importacao-agenda-xlsx.ts',
+  'apps/web/src/test/convocacoes.test.tsx',
+  'apps/web/src/test/eventos.test.tsx',
+  'apps/web/src/test/importacao-agenda-interface.test.tsx',
+  'apps/web/src/test/notificacoes.test.tsx',
+  'apps/web/src/test/series.test.tsx',
+  'apps/worker/src/index.ts',
+  'apps/worker/src/routes/agenda.ts',
+  'apps/worker/src/routes/auth/me.ts',
+  'apps/worker/src/routes/convocacoes.ts',
+  'apps/worker/src/routes/eventos.ts',
+  'apps/worker/src/routes/importacao-agenda.ts',
+  'apps/worker/src/routes/series-recorrencia.ts',
+  'apps/worker/src/routes/vinculos_funcionais.ts',
+  'apps/worker/src/security/permissoes.ts',
+  'apps/worker/src/services/conflitos-agenda.ts',
+  'apps/worker/src/services/importacao-agenda-catalogo.ts',
+  'apps/worker/src/services/importacao-agenda-conflitos.ts',
+  'apps/worker/src/services/importacao-agenda-elegibilidade.ts',
+  'apps/worker/src/services/importacao-agenda-existentes.ts',
+  'apps/worker/src/services/importacao-agenda-identidade.ts',
+  'apps/worker/src/services/importacao-agenda-plano.ts',
+  'apps/worker/src/services/importacao-agenda-previa.ts',
+  'apps/worker/src/services/importacao-agenda-resolver.ts',
+  'apps/worker/src/services/importacao-agenda-revalidacao.ts',
+  'apps/worker/src/services/projecao-convocacao-pa.ts',
+  'apps/worker/src/services/sincronizacao-gt.ts',
+  'apps/worker/src/test/convocacoes.spec.ts',
+  'apps/worker/src/test/eventos-pessoais-segregacao.spec.ts',
+  'apps/worker/src/test/eventos.spec.ts',
+  'apps/worker/src/test/importacao-agenda-autorizacao-lab.ts',
+  'apps/worker/src/test/importacao-agenda-carga-lab.ts',
+  'apps/worker/src/test/importacao-agenda-carga.spec.ts',
+  'apps/worker/src/test/importacao-agenda-catalogo.spec.ts',
+  'apps/worker/src/test/importacao-agenda-concorrencia.spec.ts',
+  'apps/worker/src/test/importacao-agenda-conflitos.spec.ts',
+  'apps/worker/src/test/importacao-agenda-elegibilidade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-executor-lab.ts',
+  'apps/worker/src/test/importacao-agenda-executor.spec.ts',
+  'apps/worker/src/test/importacao-agenda-exportador.spec.ts',
+  'apps/worker/src/test/importacao-agenda-identidade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-paridade-lab.ts',
+  'apps/worker/src/test/importacao-agenda-paridade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-plano.spec.ts',
+  'apps/worker/src/test/importacao-agenda-previa.spec.ts',
+  'apps/worker/src/test/importacao-agenda-resolver.spec.ts',
+  'apps/worker/src/test/importacao-agenda-revalidacao.spec.ts',
+  'apps/worker/src/test/importacao-agenda-versionamento-lab.ts',
+  'apps/worker/src/test/importacao-agenda-versionamento.spec.ts',
+  'apps/worker/src/test/series-recorrencia.spec.ts',
+  'apps/worker/test-d1-importacao/exportar-schema-lab.ts',
+  'apps/worker/test-d1-importacao/institucional.ts',
+  'apps/worker/test-d1-importacao/worker.ts',
+  'apps/worker/test-d1-importacao/wrangler.toml',
+  'docs/importacao-agenda-2027-persistencia.md',
+  'docs/inventario-codigos-telas.md',
+  'packages/shared/src/index.ts',
+  'packages/shared/src/schemas/importacao-agenda-2027.ts',
+  'packages/shared/src/test/importacao-agenda-2027.spec.ts',
+  'pnpm-lock.yaml',
+  'scripts/preflight.mjs',
+  'scripts/preflight.test.mjs',
+]
+function release501Event(overrides = {}) {
+  return {
+    number: 501,
+    pull_request: {
+      number: 501,
+      base: { ref: 'main', repo: { full_name: release501Repo } },
+      head: { ref: release501Head, sha, repo: { full_name: release501Repo } },
+    },
+    ...overrides,
+  }
+}
+function release501Scenario(overrides = {}) {
+  return scenario({
+    base: 'main',
+    head: release501Head,
+    actualSha: 'c'.repeat(40),
+    expectedSha: 'c'.repeat(40),
+    changes: release501Paths,
+    githubEvent: release501Event(),
+    repository: release501Repo,
+    statusTarget: 'apps/worker/src/routes/agenda.ts',
+    ...overrides,
+  })
+}
+test('release #501: somente evento legitimo e exatamente 74 caminhos, com impacto', () => {
+  const r = release501Scenario({ output: true })
+  assert.equal(r.status, 0, r.log)
+  assert.match(r.outputs, /worker_changed=true/)
+  assert.match(r.outputs, /web_changed=true/)
+  assert.match(r.outputs, /migration_changed=false/)
+  assert.deepEqual(r.diffRefs, [
+    '--name-only origin/main...' + sha,
+    '--name-status origin/main...' + sha,
+  ])
+})
+test('release #501: migration presente em main e no head real não desaparece do escopo', () => {
+  // Ambas as branches alteram a mesma migration. O merge-base real continua
+  // homologado, mas o diff do merge sintético contra main omite a migration.
+  const r = release501Scenario({
+    changes: [...release501Paths, 'apps/worker/drizzle/0054.sql'],
+    syntheticChanges: release501Paths,
+    syntheticMergeBase: 'b'.repeat(40),
+    output: true,
+  })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Arquivos alterados: 75/)
+  assert.match(r.log, /PR #501: escopo divergente/)
+  assert.match(r.outputs, /migration_changed=true/)
+  assert.deepEqual(r.diffRefs, [
+    '--name-only origin/main...' + sha,
+    '--name-status origin/main...' + sha,
+  ])
+})
+test('release #501: diffs fora do conjunto, ausentes, duplicados e nomes espacados falham', () => {
+  const substitutions = [
+    [...release501Paths, 'apps/worker/src/routes/novidade.ts'],
+    release501Paths.slice(1),
+    [...release501Paths.slice(1), 'apps/web/src/App.tsx'],
+    [...release501Paths, release501Paths[0]],
+    release501Paths.map(p => p === 'scripts/preflight.test.mjs' ? 'scripts/preflight.test.mjs ' : p),
+    release501Paths.map(p => p === 'scripts/preflight.test.mjs' ? ' scripts/preflight.test.mjs' : p),
+  ]
+  for (const changes of substitutions) {
+    const r = release501Scenario({ changes })
+    assert.equal(r.status, 1, r.log)
+    assert.match(r.log, /PR #501: escopo divergente/)
+  }
+})
+test('release #501: caminhos LGPD, migration, SRE e workflows de laboratorio bloqueados', () => {
+  const bad = [
+    'apps/worker/src/routes/lgpd.ts',
+    'apps/worker/src/security/lgpd-termos.ts',
+    'apps/web/src/components/lgpd/ConfirmarCiencia.tsx',
+    'apps/worker/drizzle/0053_ciencias_privacidade.sql',
+    'apps/worker/src/db/ciencias_privacidade.ts',
+    'apps/worker/migrations/0054.sql',
+    'apps/web/src/services/release-integrity.mjs',
+    'scripts/release-integrity.mjs',
+    '.github/workflows/deploy-pages-beta.yml',
+    '.github/workflows/lab-importacao-492.yml',
+    '.github/workflows/lab-d1-importacao-493.yml',
+  ]
+  for (const path of bad) {
+    const r = release501Scenario({ changes: [...release501Paths.slice(1), path] })
+    assert.equal(r.status, 1, path + '\n' + r.log)
+    assert.match(r.log, /PR #501: escopo divergente/)
+  }
+})
+test('release #501: origem de rename e copy de migration/LGPD ou fora da lista falha', () => {
+  const cases = [
+    { renameSource: 'apps/worker/drizzle/0053_ciencias_privacidade.sql' },
+    { renameSource: 'apps/worker/src/routes/lgpd.ts' },
+    { copySource: 'apps/web/src/components/lgpd/Gate.tsx' },
+    { copySource: '.github/workflows/lab-importacao-492.yml' },
+    { copySource: 'apps/worker/src/routes/extra.ts' },
+    { renameSource: 'apps/worker/src/routes/extra.ts' },
+  ]
+  for (const changes of cases) {
+    const r = release501Scenario(changes)
+    assert.equal(r.status, 1, JSON.stringify(changes) + '\n' + r.log)
+    assert.match(r.log, /PR #501: escopo divergente/)
+  }
+})
+test('release #501: outras PRs, repo, head, base ou evento rejeitados', () => {
+  const pr = release501Event().pull_request
+  for (const options of [
+    { repository: 'outro/repo' },
+    { githubEvent: release501Event({ number: 499 }) },
+    { githubEvent: release501Event({ pull_request: { ...pr, number: 500 } }) },
+    { githubEvent: release501Event({ pull_request: { ...pr, head: { ref: 'release/qualquer', repo: { full_name: release501Repo } } } }) },
+    { githubEvent: release501Event({ pull_request: { ...pr, base: { ref: 'develop', repo: { full_name: release501Repo } } } }) },
+    { githubEvent: release501Event({ pull_request: { ...pr, head: { ref: release501Head, repo: { full_name: 'outro/repo' } } } }) },
+    { head: 'release/outra-branch' },
+    { eventName: 'workflow_dispatch' },
+    { rawEvent: '{broken' },
+    { githubEvent: null },
+  ]) {
+    const r = release501Scenario(options)
+    assert.equal(r.status, 1, JSON.stringify(options) + '\n' + r.log)
+    assert.match(r.log, /PR para main deve partir de develop/)
+  }
+})
+test('release #501: merge sintético de main avançada não altera base real da release', () => {
+  const r = release501Scenario({
+    mergeBase: '3f09717f7ff9e2ed93fd86b5d27280d488e13537',
+    syntheticMergeBase: 'b'.repeat(40),
+  })
+  assert.equal(r.status, 0, r.log)
+})
+test('release #501: head real rebaseado em main posterior é rejeitado, mesmo com merge sintético', () => {
+  const r = release501Scenario({
+    mergeBase: 'b'.repeat(40),
+    syntheticMergeBase: '3f09717f7ff9e2ed93fd86b5d27280d488e13537',
+  })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /PR #501: escopo divergente/)
+})
+test('release #501: SHA ausente ou divergente no evento falha fechado', () => {
+  const pr = release501Event().pull_request
+  for (const headSha of [undefined, 'b'.repeat(40), 'invalido']) {
+    const r = release501Scenario({ githubEvent: release501Event({
+      pull_request: { ...pr, head: { ...pr.head, sha: headSha } },
+    }) })
+    assert.equal(r.status, 1, r.log)
+  }
+})
+
+test('release #501: merge-base diferente de 3f09717 falha mesmo com os 74 caminhos iguais', () => {
+  const r = release501Scenario({ mergeBase: 'b'.repeat(40) })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /PR #501: escopo divergente/)
+})
+test('release #501: SHA, diff, NUL e declaracoes de producao continuam bloqueantes', () => {
+  for (const changes of [
+    { expectedSha: 'b'.repeat(40) },
+    { fetchFails: true },
+    { diffFails: true },
+    { statusFails: true },
+    { malformedStatus: true },
+    { malformedNames: true },
+    { omitDeclaration: 'PIN_PEPPER' },
+    { omitDeclaration: 'PROD_API_URL' },
+  ]) {
+    const r = release501Scenario(changes)
+    assert.equal(r.status, 1, JSON.stringify(changes) + '\n' + r.log)
+  }
 })

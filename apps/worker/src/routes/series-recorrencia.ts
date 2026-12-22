@@ -2,11 +2,11 @@ import { erroContem, erroPublico } from '../security/database-errors'
 import { Hono } from 'hono'
 import { eq, and, gte, sql, inArray, isNotNull } from 'drizzle-orm'
 import { auditoriaLogs, administracoes, casas, eventos, gruposTrabalho, membros, seriesRecorrencia, setores, locais, espacosLocal } from '../db/schema'
-import { SerieCreate, SerieUpdatePayload, generateOccurrences, getLocalDateFromUtc } from '@piedade/shared'
+import { SerieCreate, SerieUpdatePayload, generateOccurrences, getLocalDateFromUtc, createUtcDateFromSaoPaulo } from '@piedade/shared'
 import { EventoCreate } from '@piedade/shared'
 import { executeAtomic } from '../db/batch'
 import { authMiddleware } from '../middleware/auth'
-import { eMasterSistema, podeGerenciarAgendaNoEscopo, regionaisAdministradas } from '../security/permissoes'
+import { eMasterSistema, podeDelegarOrganizadorSerie, podeGerenciarAgendaNoEscopo, regionaisAdministradas } from '../security/permissoes'
 import { podeGerenciarEvento } from '../security/eventos'
 import { criarAuditQuery, executarOperacaoComAudit, extrairEscopoDoEvento } from '../services/auditoria'
 import { validarClassificacaoEvento } from '../services/validacao-classificacao-evento'
@@ -384,6 +384,12 @@ async function podeGerenciarEntidade(
   )
 }
 
+async function podeDelegarOrganizadorNoEscopo(c: any, entidade: any): Promise<boolean> {
+  if (!podeDelegarOrganizadorSerie(c.get('contextoPermissoes'))) return false
+  const escopos = await carregarEscoposAgendaAutorizados(c)
+  return serieAutorizadaNoEscopo(entidade, escopos)
+}
+
 function atorEhAutorOuOrganizador(
   membroId: string | null,
   criadorMembroId: string | null | undefined,
@@ -464,6 +470,13 @@ seriesRecorrenciaRouter.post('/', async (c) => {
   try {
     const body = await c.req.json()
     const parsed = SerieCreate.parse(body)
+    const ator = c.get('membroId') as string | null
+    if (!ator) return c.json({ error: 'Sessão sem membro autenticado', code: 'FORBIDDEN' }, 403)
+    if (parsed.organizadorMembroId && parsed.organizadorMembroId !== ator &&
+        !(await podeDelegarOrganizadorNoEscopo(c, parsed))) {
+      return c.json({ error: 'A delegação do organizador exige perfil de gestão autorizado neste escopo', code: 'ORGANIZADOR_DELEGACAO_NEGADA' }, 403)
+    }
+    parsed.organizadorMembroId = parsed.organizadorMembroId || ator
 
     if (!(await espacoAtivoPertenceAoLocal(db, parsed.localId, parsed.espacoId))) {
       if (await espacoPertenceAoLocal(db, parsed.localId, parsed.espacoId)) {
@@ -597,6 +610,12 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
       }
 
       const mergedEvent = { ...existingEvent, ...parsed.changes }
+      if (parsed.changes.organizadorMembroId !== undefined &&
+          parsed.changes.organizadorMembroId !== existingEvent.organizadorMembroId &&
+          (!(await podeDelegarOrganizadorNoEscopo(c, existingEvent)) ||
+           !(await podeDelegarOrganizadorNoEscopo(c, mergedEvent)))) {
+        return c.json({ error: 'Alteração do organizador exige perfil de gestão autorizado', code: 'ORGANIZADOR_DELEGACAO_NEGADA' }, 403)
+      }
       EventoCreate.parse(mergedEvent) // Valida regras S04
       const erroClassificacao = await validarClassificacaoEvento(db, mergedEvent, existingEvent)
       if (erroClassificacao) return c.json(erroClassificacao, 400)
@@ -661,12 +680,22 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
     
     if (parsed.updateMode === 'ALL') {
       const mergedSerieData = { ...existingSerie, ...parsed.changes }
+      if (parsed.changes.organizadorMembroId !== undefined &&
+          parsed.changes.organizadorMembroId !== existingSerie.organizadorMembroId &&
+          (!(await podeDelegarOrganizadorNoEscopo(c, existingSerie)) ||
+           !(await podeDelegarOrganizadorNoEscopo(c, mergedSerieData)))) {
+        return c.json({ error: 'Alteração do organizador exige perfil de gestão autorizado', code: 'ORGANIZADOR_DELEGACAO_NEGADA' }, 403)
+      }
       const apenasDesativacao =
         parsed.changes.ativo === false &&
         Object.keys(parsed.changes).every((chave) => chave === 'ativo')
 
       if (!apenasDesativacao) {
-        SerieCreate.parse(mergedSerieData)
+        // Series legadas podem conter intervalo > 1; validar campos sem mudar a cadencia persistida.
+        // Alteracoes explicitas do intervalo continuam sujeitas a SerieCreate.
+        SerieCreate.parse(parsed.changes.intervalo === undefined &&
+          Number.isSafeInteger(existingSerie.intervalo) && existingSerie.intervalo > 0
+          ? { ...mergedSerieData, intervalo: 1 } : mergedSerieData)
         if (!(await espacoAtivoPertenceAoLocal(db, mergedSerieData.localId, mergedSerieData.espacoId))) {
           if (await espacoPertenceAoLocal(db, mergedSerieData.localId, mergedSerieData.espacoId)) {
             return c.json({ error: 'O espaço selecionado está inativo', code: 'ESPACO_INATIVO' }, 409)
@@ -738,6 +767,158 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
             ? 'Série atualizada sem regenerar ocorrências; reconfirmação solicitada.'
             : 'Série atualizada sem regenerar ocorrências.',
           reconfirmacaoSolicitada: Boolean(agendaAviso),
+        })
+      }
+
+      // Horário da série altera a hora das ocorrências futuras no próprio registro.
+      // Não regenerar eventos: preservar IDs, convocações, RSVPs e datas de exceções movidas.
+      const camposDeHorario = Object.keys(parsed.changes)
+      if (
+        camposDeHorario.length > 0 &&
+        camposDeHorario.every(campo => campo === 'horarioInicio' || campo === 'horarioFim')
+      ) {
+        const futuros = await db.select().from(eventos).where(and(
+          eq(eventos.serieRecorrenciaId, serieId),
+          gte(eventos.inicioEm, nowIso),
+          eq(eventos.ativo, true)
+        )).all()
+
+        // A autorização da série não basta: THIS pode mover uma exceção
+        // para uma Casa fora do escopo do gestor da série original.
+        const escoposDasOcorrencias = await carregarEscoposAgendaAutorizados(c)
+        // Preservar o acesso de autor/organizador da própria Casa, já admitido
+        // por podeGerenciarSerie, sem estendê-lo a exceções deslocadas.
+        const atorId = c.get('membroId')
+        const criadorDaSerie = await recuperarCriadorDaSerie(db, serieId)
+        const atorDaCasa = atorId && existingSerie.casaId &&
+          (atorId === criadorDaSerie || atorId === existingSerie.organizadorMembroId)
+          ? await db.select({ casaId: membros.casaId, ativo: membros.ativo })
+              .from(membros).where(eq(membros.id, atorId)).get()
+          : null
+        const autorDaCasa = !!atorDaCasa?.ativo && atorDaCasa.casaId === existingSerie.casaId
+        if (futuros.some((evento: any) =>
+          !serieAutorizadaNoEscopo(evento, escoposDasOcorrencias) &&
+          !(autorDaCasa && evento.casaId === existingSerie.casaId))) {
+          return c.json({ error: 'Alteração de horário inclui ocorrências fora do escopo autorizado', code: 'FORBIDDEN' }, 403)
+        }
+
+        // Snapshot para verificação *dentro* do batch. Um update THIS intercalado
+        // não pode fazer ALL reescrever uma data que já foi confirmada.
+        const snapshotFuturos = JSON.stringify(futuros.map((evento: any) => ({
+          id: evento.id,
+          inicio: evento.inicioEm,
+          fim: evento.fimEm,
+          updated: evento.updatedAt,
+          origem: evento.recorrenciaOrigemInicioEm,
+          excecao: evento.recorrenciaExcecao ? 1 : 0,
+          regional: evento.regionalId,
+          administracao: evento.administracaoId,
+          setor: evento.setorId,
+          casa: evento.casaId,
+          gt: evento.grupoTrabalhoId,
+        })))
+        // Também validar a série lida antes da consulta de ocorrências.
+        // Uma edição concorrente da regra (inclusive apenas horarioFim) invalida
+        // o cálculo dos horários e deve cancelar integralmente o batch.
+        const guardaConcorrencia = sql`CASE WHEN
+          (SELECT count(*) FROM series_recorrencia s
+           WHERE s.id = ${serieId}
+             AND s.horario_inicio IS ${existingSerie.horarioInicio}
+             AND s.horario_fim IS ${existingSerie.horarioFim}
+             AND s.updated_at IS ${existingSerie.updatedAt}
+             AND s.ativo IS ${existingSerie.ativo ? 1 : 0}) = 1
+          AND
+          (SELECT count(*) FROM eventos e
+           WHERE e.serie_recorrencia_id = ${serieId} AND e.ativo = 1
+             AND e.inicio_em >= ${nowIso}) = ${futuros.length}
+          AND
+          (SELECT count(*) FROM json_each(${snapshotFuturos}) j
+           JOIN eventos e ON e.id = json_extract(j.value, '$.id')
+           WHERE e.serie_recorrencia_id = ${serieId} AND e.ativo = 1
+             AND e.inicio_em IS json_extract(j.value, '$.inicio')
+             AND e.fim_em IS json_extract(j.value, '$.fim')
+             AND e.updated_at IS json_extract(j.value, '$.updated')
+             AND e.recorrencia_origem_inicio_em IS json_extract(j.value, '$.origem')
+             AND e.recorrencia_excecao IS json_extract(j.value, '$.excecao')
+             AND e.regional_id IS json_extract(j.value, '$.regional')
+             AND e.administracao_id IS json_extract(j.value, '$.administracao')
+             AND e.setor_id IS json_extract(j.value, '$.setor')
+             AND e.casa_id IS json_extract(j.value, '$.casa')
+             AND e.grupo_trabalho_id IS json_extract(j.value, '$.gt')) = ${futuros.length}
+          THEN ${nowIso}
+          ELSE json_extract('AGENDAMENTO_CONCORRENTE', '$.erro')
+          END`
+
+        const horarios = futuros.map((evento: any) => {
+          // Para exceções reagendadas, manter o dia efetivo do evento (não o slot original).
+          const dataLocal = getLocalDateFromUtc(evento.inicioEm)
+          const inicioEm = createUtcDateFromSaoPaulo(dataLocal, mergedSerieData.horarioInicio)
+          const fimEm = createUtcDateFromSaoPaulo(dataLocal, mergedSerieData.horarioFim)
+          if (new Date(fimEm).getTime() <= new Date(inicioEm).getTime()) {
+            throw new Error('O horário de término deve ser posterior ao início da reunião.')
+          }
+          return { id: evento.id, inicioEm, fimEm, anterior: evento }
+        })
+
+        // Compara instantes reais: uma mudança somente de formato ISO não exige reconfirmação.
+        const alteradas = horarios.filter((item: { inicioEm: string; fimEm: string; anterior: any }) =>
+          !mesmoInstante(item.inicioEm, item.anterior.inicioEm) ||
+          !mesmoInstante(item.fimEm, item.anterior.fimEm)
+        )
+        // Rejeita a operação inteira: atualizar apenas parte da série criaria divergência
+        // entre a regra recorrente e a ocorrência ainda não iniciada no horário antigo.
+        if (alteradas.some((item: { inicioEm: string }) => new Date(item.inicioEm).getTime() < new Date(nowIso).getTime())) {
+          return c.json({
+            error: 'A alteração colocaria uma reunião futura em horário já passado. Ajuste o horário ou edite as próximas ocorrências.',
+            code: 'HORARIO_REAGENDADO_PASSADO',
+          }, 409)
+        }
+        try {
+          await executeAtomic(db, (qdb) => [
+          qdb.update(seriesRecorrencia)
+            .set({ ...parsed.changes, updatedAt: guardaConcorrencia })
+            .where(eq(seriesRecorrencia.id, serieId)),
+          ...alteradas.map((item: { id: string; inicioEm: string; fimEm: string; anterior: any }) => qdb.update(eventos)
+            .set({
+              inicioEm: item.inicioEm,
+              fimEm: item.fimEm,
+              // Ocorrências normais acompanham o novo slot; exceções preservam sua origem.
+              recorrenciaOrigemInicioEm: item.anterior.recorrenciaExcecao
+                ? (item.anterior.recorrenciaOrigemInicioEm ?? item.anterior.inicioEm)
+                : item.inicioEm,
+              agendaRevisao: nowIso,
+              agendaAviso: `Atenção! O horário da reunião foi alterado para ${mergedSerieData.horarioInicio}–${mergedSerieData.horarioFim}. Favor reconfirmar sua presença.`,
+              updatedAt: nowIso,
+            })
+            .where(eq(eventos.id, item.id))),
+          criarAuditQuery(qdb, {
+            acao: 'SERIE_RECORRENCIA_ATUALIZADA',
+            atorMembroId: c.get('membroId') || null,
+            recursoTipo: 'SERIE_RECORRENCIA',
+            recursoId: serieId,
+            ...(() => {
+              const escopo = extrairEscopoDoEvento(existingSerie)
+              return { escopoTipo: escopo.escopoTipo, escopoId: escopo.escopoId }
+            })(),
+            contexto: {
+              updateMode: 'ALL',
+              camposAlterados: camposDeHorario,
+              semRegeneracao: true,
+              ocorrenciasAtualizadas: alteradas.length,
+              reconfirmacaoSolicitada: alteradas.length > 0,
+            },
+          }),
+        ])
+        } catch (erro) {
+          if (erro instanceof Error && /malformed JSON/i.test(erro.message)) {
+            return c.json({ error: 'Ocorrência alterada durante a atualização; recarregue a série', code: 'SERIE_CONCORRENTE' }, 409)
+          }
+          throw erro
+        }
+        return c.json({
+          message: 'Horários futuros da série atualizados sem recriar ocorrências',
+          ocorrenciasAtualizadas: alteradas.length,
+          reconfirmacaoSolicitada: alteradas.length > 0,
         })
       }
 
@@ -880,6 +1061,12 @@ seriesRecorrenciaRouter.patch('/:id', async (c) => {
         return c.json({ error: 'Acesso não autorizado para gerir este evento', code: 'FORBIDDEN' }, 403)
       }
 
+      if (parsed.changes.organizadorMembroId !== undefined &&
+          parsed.changes.organizadorMembroId !== existingSerie.organizadorMembroId &&
+          (!(await podeDelegarOrganizadorNoEscopo(c, existingSerie)) ||
+           !(await podeDelegarOrganizadorNoEscopo(c, { ...existingSerie, ...parsed.changes })))) {
+        return c.json({ error: 'Alteração do organizador exige perfil de gestão autorizado', code: 'ORGANIZADOR_DELEGACAO_NEGADA' }, 403)
+      }
       const pivotDateIso = existingEvent.recorrenciaOrigemInicioEm ?? existingEvent.inicioEm
 
       const newSerieId = crypto.randomUUID()

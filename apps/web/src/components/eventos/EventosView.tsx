@@ -1,3 +1,4 @@
+import { ImportacaoAgenda2027 } from './ImportacaoAgenda2027'
 import { AjudaContextual } from '../ajuda/AjudaContextual'
 import { useState, useEffect, useRef } from 'react'
 import { EventoCreate, EventoUpdate, EventoCreateInput, EventoUpdateInput, SerieCreateInput, LocalCreate, EspacoLocalCreate, createUtcDateFromSaoPaulo, UF_BRASIL, PAISES_ISO } from '@piedade/shared'
@@ -76,6 +77,7 @@ type EventoFormData = Omit<Partial<EventoCreateInput>, 'destinoUf'> & {
 export interface Evento {
   pessoal?: boolean
   podeGerenciar?: boolean
+  possuiConvocacaoPublicada?: boolean
   criadorMembroId?: string | null
   id: string
   titulo: string
@@ -113,6 +115,7 @@ export interface Evento {
 }
 
 export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisualizarGruposAlternativos = false }: { onEventoCriado?: (eventoId: string) => void; onEventoPessoalCriado?: () => void; podeVisualizarGruposAlternativos?: boolean }) {
+  const [importacaoAberta, setImportacaoAberta] = useState(false)
   const [eventos, setEventos] = useState<Evento[]>([])
   
   const [filtros, setFiltros] = useState<{ master: boolean; filtrarEscopo?: boolean; pessoas: { id: string; nome: string }[] }>({ master: false, pessoas: [] })
@@ -149,6 +152,9 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
   const [formOpen, setFormOpen] = useState(false)
   const [eventoEditandoId, setEventoEditandoId] = useState<string | null>(null)
   const [eventoEditandoSerieId, setEventoEditandoSerieId] = useState<string | null>(null)
+  const [paBloqueadoPorConvocacao, setPaBloqueadoPorConvocacao] = useState(false)
+  const [paOriginalEditado, setPaOriginalEditado] = useState<string | null>(null)
+  const [setorOriginalEditado, setSetorOriginalEditado] = useState<string | null>(null)
   const [carregandoDetalhes, setCarregandoDetalhes] = useState<boolean>(false)
   const [salvando, setSalvando] = useState<boolean>(false)
   const envioEventoEmAndamento = useRef(false)
@@ -164,6 +170,7 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
 
   // Modal Details
   const [eventoDetalhe, setEventoDetalhe] = useState<Evento | null>(null)
+  const [funcoesConvocadasDetalhe, setFuncoesConvocadasDetalhe] = useState<string[]>([])
   const [participantesExternos, setParticipantesExternos] = useState<ParticipanteExterno[]>([])
   const [podeVerParticipantesExternos, setPodeVerParticipantesExternos] = useState(false)
   const [listaParticipantesCarregada, setListaParticipantesCarregada] = useState(false)
@@ -543,9 +550,15 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
     eventoFormConsultaSeq.current += 1
     setFormOpen(false)
     setCarregandoDetalhes(false)
+    setPaBloqueadoPorConvocacao(false)
+    setPaOriginalEditado(null)
+    setSetorOriginalEditado(null)
   }
 
   const abrirFormCriar = () => {
+    setPaBloqueadoPorConvocacao(false)
+    setPaOriginalEditado(null)
+    setSetorOriginalEditado(null)
     eventoFormConsultaSeq.current += 1
     setEventoEditandoId(null)
     setEventoEditandoSerieId(null)
@@ -597,6 +610,7 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
     setErro(null)
     eventoDetalheIdRef.current = item.id
     setEventoDetalhe(item)
+    setFuncoesConvocadasDetalhe([])
     setParticipantesExternos([])
     setPodeVerParticipantesExternos(false)
     setListaParticipantesCarregada(false)
@@ -619,6 +633,15 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
 
     if (consultaAtual !== eventoDetalheConsultaSeq.current) return
     setEventoDetalhe(itemCompleto)
+    if (itemCompleto.abrangencia !== 'NACIONAL' && itemCompleto.abrangencia !== 'INTERNACIONAL') {
+      try {
+        const convocacoes = await fetchWithAuth<Array<{ eventoId: string; funcoesConvocadas?: string[] }>>('/convocacoes')
+        if (consultaAtual !== eventoDetalheConsultaSeq.current) return
+        setFuncoesConvocadasDetalhe(convocacoes.find(convocacao => convocacao.eventoId === itemCompleto.id)?.funcoesConvocadas ?? [])
+      } catch {
+        if (consultaAtual === eventoDetalheConsultaSeq.current) setFuncoesConvocadasDetalhe([])
+      }
+    }
     // O acesso à gestão nominal não deve desaparecer por uma falha isolada na
     // consulta dos participantes; a API continuará validando cada operação.
     if ((itemCompleto.abrangencia === 'NACIONAL' || itemCompleto.abrangencia === 'INTERNACIONAL') && !itemCompleto.pessoal) {
@@ -709,9 +732,13 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
     eventoDetalheIdRef.current = null
     setBuscaConviteExecutada(false)
     setEventoDetalhe(null)
+    setFuncoesConvocadasDetalhe([])
   }
 
   const abrirFormEditar = async (id: string, serieId: string | null) => {
+    setPaBloqueadoPorConvocacao(false)
+    setPaOriginalEditado(null)
+    setSetorOriginalEditado(null)
     const consultaAtual = ++eventoFormConsultaSeq.current
     setEventoEditandoId(id)
     setEventoEditandoSerieId(serieId)
@@ -739,7 +766,10 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
       }
 
       if (consultaAtual !== eventoFormConsultaSeq.current) return
-      
+      setPaBloqueadoPorConvocacao(item.podeGerenciar === true && item.possuiConvocacaoPublicada === true && !!item.setorId)
+      setPaOriginalEditado(item.pontoAtendimentoId ?? null)
+      setSetorOriginalEditado(item.setorId ?? null)
+
       let tipo: any = ''
       if (item.abrangencia === 'NACIONAL') tipo = 'nacional'
       else if (item.abrangencia === 'INTERNACIONAL') tipo = 'internacional'
@@ -791,6 +821,9 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
 
   const abrirFormEditarThisAndFuture = async (evento: Evento) => {
     if (!evento.serieRecorrenciaId) return;
+    setPaBloqueadoPorConvocacao(false)
+    setPaOriginalEditado(null)
+    setSetorOriginalEditado(null)
     setEventoEditandoId(evento.id)
     setEventoEditandoSerieId(evento.serieRecorrenciaId)
     setCarregandoDetalhes(true)
@@ -855,6 +888,11 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (envioEventoEmAndamento.current) return
+    if (eventoEditandoId && paBloqueadoPorConvocacao &&
+      ((formData.pontoAtendimentoId ?? null) !== paOriginalEditado || (formData.setorId ?? null) !== setorOriginalEditado || tipoEscopo !== 'setor')) {
+      setErro('O Ponto de Atendimento e o Setor não podem ser alterados após a publicação da convocação. Para outro Ponto, siga o procedimento institucional de cancelamento e nova reunião.')
+      return
+    }
     setErrosForm({})
     
     const payload = {
@@ -1316,6 +1354,17 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
         </button>
       </div>
 
+      {!formOpen && !eventoDetalhe && <div className="space-y-3">
+        <button type="button" aria-expanded={importacaoAberta} aria-controls="painel-importacao-agenda"
+          className="rounded-lg border border-brand-900 text-brand-900 px-4 py-2 text-sm font-semibold"
+          onClick={() => setImportacaoAberta(v => !v)}>
+          {importacaoAberta ? 'Fechar pré-validação' : 'Importar Agenda 2027 (prévia)'}
+        </button>
+        <div id="painel-importacao-agenda" hidden={!importacaoAberta}>
+          {importacaoAberta && <ImportacaoAgenda2027 />}
+        </div>
+      </div>}
+
       {!formOpen && !eventoDetalhe && <div className="flex flex-wrap gap-4 rounded-xl border border-slate-200 bg-white p-4">
         {(filtros.master || filtros.filtrarEscopo) && <>
           <label className="flex flex-col gap-1 text-sm text-slate-700 min-w-0 w-full sm:w-auto">Abrangência
@@ -1621,7 +1670,7 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
                           <select
                             id="tipoEscopo"
                             value={tipoEscopo}
-                            disabled={!!eventoEditandoId && !!formData.pessoal}
+                            disabled={(!!eventoEditandoId && !!formData.pessoal) || paBloqueadoPorConvocacao}
                             onChange={e => handleTipoEscopoChange(e.target.value as any)}
                             className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm"
                           >
@@ -1670,6 +1719,7 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
                               <label htmlFor="setorId" className="block text-xs font-medium text-slate-700 mb-1">Setor *</label>
                               <select
                                 id="setorId"
+                                disabled={paBloqueadoPorConvocacao}
                                 value={formData.setorId || ''}
                                 onChange={e => setFormData({ ...formData, setorId: e.target.value, pontoAtendimentoId: null, grupoEquivalenciaId: null })}
                                 className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm"
@@ -1682,10 +1732,15 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
                           {tipoEscopo === 'setor' && formData.setorId && (
                             <div className="mt-3">
                               <label htmlFor="pontoAtendimentoId" className="mb-1 block text-xs font-medium text-slate-700">Ponto de Atendimento</label>
-                              <select id="pontoAtendimentoId" value={formData.pontoAtendimentoId || ''} onChange={e => setFormData({ ...formData, pontoAtendimentoId: e.target.value || null, grupoEquivalenciaId: null })} className="w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-sm">
+                              <select id="pontoAtendimentoId" disabled={paBloqueadoPorConvocacao} aria-describedby={paBloqueadoPorConvocacao ? 'aviso-pa-convocacao-publicada' : undefined} value={formData.pontoAtendimentoId || ''} onChange={e => setFormData({ ...formData, pontoAtendimentoId: e.target.value || null, grupoEquivalenciaId: null })} className="w-full rounded-lg border border-slate-300 bg-slate-50 p-2.5 text-sm">
                                 <option value="">Reunião de todo o Setor (sem Ponto)</option>
                                 {pontosAtendimento.filter(p => p.setorId === formData.setorId && (p.ativo || p.id === formData.pontoAtendimentoId)).map(p => <option key={p.id} value={p.id}>{p.nome}{p.ativo ? '' : ' (inativo)'}</option>)}
                               </select>
+                              {paBloqueadoPorConvocacao && (
+                                <p id="aviso-pa-convocacao-publicada" role="status" className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
+                                  Este Ponto de Atendimento não pode ser alterado porque a reunião já possui convocação publicada. Você pode editar o Local e o Espaço quando permitido. Para convocar outro Ponto, siga o procedimento institucional de cancelamento e criação de nova reunião; as confirmações de participação (RSVP) não são transferidas automaticamente.
+                                </p>
+                              )}
                             </div>
                           )}
                           {podeVisualizarGruposAlternativos && tipoEscopo === 'setor' && formData.pontoAtendimentoId && formData.tipoReuniaoId && (
@@ -2123,6 +2178,12 @@ export function EventosView({ onEventoCriado, onEventoPessoalCriado, podeVisuali
                   <p className="text-slate-900">{new Date(eventoDetalhe.fimEm).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</p>
                 </div>
               </div>
+              {funcoesConvocadasDetalhe.length > 0 && (
+                <div>
+                  <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">Funções convocadas</span>
+                  <p className="text-slate-900">{funcoesConvocadasDetalhe.join(', ')}</p>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <span className="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">Modalidade</span>

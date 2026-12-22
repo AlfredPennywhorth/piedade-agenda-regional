@@ -224,7 +224,114 @@ try {
   // Evento ilegível ou identidade incompleta nunca libera a exceção.
 }
 
-if (baseRef === 'main' && headRef !== 'develop' && !release430 && !release469 && !release475 && !release482 && !release499) {
+
+// Excecao estrita da release seletiva sem LGPD #501 (21/12/2026).
+// 72 arquivos homologados de #476/#484/#486/#487/#489/#490/#491/#493/#498
+// mais este preflight e seus testes; proibidos LGPD, migrations, SRE e workflows lab.
+const release501Paths = new Set([
+  'apps/web/package.json',
+  'apps/web/src/components/agenda/EventCard.tsx',
+  'apps/web/src/components/agenda/EventoDetalhe.tsx',
+  'apps/web/src/components/agenda/types.ts',
+  'apps/web/src/components/convocacoes/ConvocacaoFuncoesModal.tsx',
+  'apps/web/src/components/convocacoes/ConvocacoesView.tsx',
+  'apps/web/src/components/eventos/EventosView.tsx',
+  'apps/web/src/components/eventos/ImportacaoAgenda2027.tsx',
+  'apps/web/src/components/series/SerieFormModal.tsx',
+  'apps/web/src/components/series/SeriesView.tsx',
+  'apps/web/src/services/fixtures/01_agenda_anual_ficticia.json',
+  'apps/web/src/services/importacao-agenda-xlsx.test.ts',
+  'apps/web/src/services/importacao-agenda-xlsx.ts',
+  'apps/web/src/test/convocacoes.test.tsx',
+  'apps/web/src/test/eventos.test.tsx',
+  'apps/web/src/test/importacao-agenda-interface.test.tsx',
+  'apps/web/src/test/notificacoes.test.tsx',
+  'apps/web/src/test/series.test.tsx',
+  'apps/worker/src/index.ts',
+  'apps/worker/src/routes/agenda.ts',
+  'apps/worker/src/routes/auth/me.ts',
+  'apps/worker/src/routes/convocacoes.ts',
+  'apps/worker/src/routes/eventos.ts',
+  'apps/worker/src/routes/importacao-agenda.ts',
+  'apps/worker/src/routes/series-recorrencia.ts',
+  'apps/worker/src/routes/vinculos_funcionais.ts',
+  'apps/worker/src/security/permissoes.ts',
+  'apps/worker/src/services/conflitos-agenda.ts',
+  'apps/worker/src/services/importacao-agenda-catalogo.ts',
+  'apps/worker/src/services/importacao-agenda-conflitos.ts',
+  'apps/worker/src/services/importacao-agenda-elegibilidade.ts',
+  'apps/worker/src/services/importacao-agenda-existentes.ts',
+  'apps/worker/src/services/importacao-agenda-identidade.ts',
+  'apps/worker/src/services/importacao-agenda-plano.ts',
+  'apps/worker/src/services/importacao-agenda-previa.ts',
+  'apps/worker/src/services/importacao-agenda-resolver.ts',
+  'apps/worker/src/services/importacao-agenda-revalidacao.ts',
+  'apps/worker/src/services/projecao-convocacao-pa.ts',
+  'apps/worker/src/services/sincronizacao-gt.ts',
+  'apps/worker/src/test/convocacoes.spec.ts',
+  'apps/worker/src/test/eventos-pessoais-segregacao.spec.ts',
+  'apps/worker/src/test/eventos.spec.ts',
+  'apps/worker/src/test/importacao-agenda-autorizacao-lab.ts',
+  'apps/worker/src/test/importacao-agenda-carga-lab.ts',
+  'apps/worker/src/test/importacao-agenda-carga.spec.ts',
+  'apps/worker/src/test/importacao-agenda-catalogo.spec.ts',
+  'apps/worker/src/test/importacao-agenda-concorrencia.spec.ts',
+  'apps/worker/src/test/importacao-agenda-conflitos.spec.ts',
+  'apps/worker/src/test/importacao-agenda-elegibilidade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-executor-lab.ts',
+  'apps/worker/src/test/importacao-agenda-executor.spec.ts',
+  'apps/worker/src/test/importacao-agenda-exportador.spec.ts',
+  'apps/worker/src/test/importacao-agenda-identidade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-paridade-lab.ts',
+  'apps/worker/src/test/importacao-agenda-paridade.spec.ts',
+  'apps/worker/src/test/importacao-agenda-plano.spec.ts',
+  'apps/worker/src/test/importacao-agenda-previa.spec.ts',
+  'apps/worker/src/test/importacao-agenda-resolver.spec.ts',
+  'apps/worker/src/test/importacao-agenda-revalidacao.spec.ts',
+  'apps/worker/src/test/importacao-agenda-versionamento-lab.ts',
+  'apps/worker/src/test/importacao-agenda-versionamento.spec.ts',
+  'apps/worker/src/test/series-recorrencia.spec.ts',
+  'apps/worker/test-d1-importacao/exportar-schema-lab.ts',
+  'apps/worker/test-d1-importacao/institucional.ts',
+  'apps/worker/test-d1-importacao/worker.ts',
+  'apps/worker/test-d1-importacao/wrangler.toml',
+  'docs/importacao-agenda-2027-persistencia.md',
+  'docs/inventario-codigos-telas.md',
+  'packages/shared/src/index.ts',
+  'packages/shared/src/schemas/importacao-agenda-2027.ts',
+  'packages/shared/src/test/importacao-agenda-2027.spec.ts',
+  'pnpm-lock.yaml',
+  'scripts/preflight.mjs',
+  'scripts/preflight.test.mjs',
+])
+const release501Base = '3f09717f7ff9e2ed93fd86b5d27280d488e13537'
+const release501Repo = 'AlfredPennywhorth/piedade-agenda-regional'
+const release501Head = 'release/sem-lgpd-importacao-20261221'
+let release501 = false
+let release501ActualHeadSha = null
+try {
+  const event = process.env.GITHUB_EVENT_PATH
+    ? JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) : null
+  const pr = event?.pull_request
+  release501 = (
+    process.env.GITHUB_EVENT_NAME === 'pull_request' &&
+    Number(event?.number) === 501 &&
+    Number(pr?.number) === 501 &&
+    process.env.GITHUB_REPOSITORY === release501Repo &&
+    pr?.base?.repo?.full_name === release501Repo &&
+    pr?.head?.repo?.full_name === release501Repo &&
+    pr?.base?.ref === 'main' &&
+    pr?.head?.ref === release501Head &&
+    baseRef === 'main' &&
+    headRef === release501Head &&
+    /^[0-9a-f]{40}$/.test(pr?.head?.sha ?? '')
+  )
+  if (release501) release501ActualHeadSha = pr.head.sha
+} catch {
+  // Ausencia de evento/identidade ou evento invalido bloqueia a excecao.
+}
+
+if (baseRef === 'main' && headRef !== 'develop' && !release430 && !release469 && !release475 && !release482 && !release499 && !release501) {
   errors.push(`PR para main deve partir de develop; head atual: ${headRef}`)
 }
 if (!['main', 'develop'].includes(baseRef)) {
@@ -233,23 +340,38 @@ if (!['main', 'develop'].includes(baseRef)) {
 
 let changed = []
 let release499Sources = []
+let release501Sources = []
+let release501BaseMatches = !release501
 let diffAvailable = true
 try {
   git('fetch', 'origin', baseRef, '--depth=50')
-  if (release499) {
+  if (release501) {
+    // Aceita main avancada somente se a ancestralidade da release continua na base homologada.
+    // Em pull_request HEAD e sintético. Ler o SHA real do evento
+    // autenticado, buscar esse commit e verificar sua ancestralidade.
+    // Falha de fetch, SHA/identidade divergente ou histórico raso bloqueia.
+    git('fetch', 'origin', release501ActualHeadSha, '--depth=250')
+    if (git('rev-parse', 'FETCH_HEAD') !== release501ActualHeadSha) {
+      throw new Error('SHA da release não corresponde ao commit buscado')
+    }
+    release501BaseMatches = git('merge-base', `origin/${baseRef}`, release501ActualHeadSha) === release501Base
+  }
+  // Para #501, o escopo deve usar o mesmo head real da ancestralidade.
+  const scopeHead = release501 ? release501ActualHeadSha : 'HEAD'
+  if (release499 || release501) {
     // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
-    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...HEAD`)
+    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...${scopeHead}`)
     if (rawPaths && !rawPaths.endsWith('\0')) throw new Error('Lista de caminhos sem terminador NUL')
     changed = rawPaths ? rawPaths.slice(0, -1).split('\0') : []
     if (changed.some(path => !path)) throw new Error('Caminho vazio no diff NUL')
   } else {
     changed = git('diff', '--name-only', `origin/${baseRef}...HEAD`).split('\n').filter(Boolean)
   }
-  if (release499) {
+  if (release499 || release501) {
     // Read source and target for rename/copy (including unchanged copy sources).
     // NUL delimiters ensure filename whitespace cannot spoof status entries.
     const raw = gitRaw('diff', '--name-status', '-z', '--find-renames',
-      '--find-copies', '--find-copies-harder', `origin/${baseRef}...HEAD`)
+      '--find-copies', '--find-copies-harder', `origin/${baseRef}...${scopeHead}`)
     const tokens = raw.split('\0')
     if (tokens.pop() !== '') throw new Error('Status diff sem terminador NUL')
     for (let i = 0; i < tokens.length;) {
@@ -258,7 +380,8 @@ try {
         const source = tokens[i++]
         const target = tokens[i++]
         if (!source || !target) throw new Error('Rename/copy sem origem e destino')
-        release499Sources.push({ source, target })
+        if (release499) release499Sources.push({ source, target })
+        else release501Sources.push({ source, target })
       } else if (/^[AMDTU]$/.test(status)) {
         if (!tokens[i++]) throw new Error('Entrada de diff sem caminho')
       } else {
@@ -266,8 +389,10 @@ try {
       }
     }
   }
-} catch {
+} catch (erro) {
   diffAvailable = false
+  // Diagnóstico sem conteúdo de credenciais; permanece fail-closed.
+  if (release501 && erro instanceof Error) console.error('Preflight #501: ' + erro.message)
   errors.push('Não foi possível calcular o diff remoto; o preflight falha fechado para não omitir impacto de deploy ou migration.')
 }
 
@@ -323,6 +448,25 @@ if (release499) {
       changed.length !== release499Paths.size ||
       changed.some(path => !release499Paths.has(path))) {
     errors.push('PR #499: escopo divergente dos 42 caminhos permitidos (40 backport + preflight/testes; LGPD/migrations proibidas).')
+  }
+}
+
+
+if (release501) {
+  const isForbidden501 = path =>
+    path.startsWith('apps/worker/drizzle/') ||
+    /(^|\/)(?:migrations?|lgpd|privacidade|termos|ciencias_privacidade|release-integrity)(?:\/|[-_.]|$)/i.test(path) ||
+    /0053/i.test(path) ||
+    /^\.github\/workflows\/(?:lab-d1-importacao-493|lab-importacao-492|deploy-pages-beta)\.yml$/i.test(path)
+  const invalid = changed.some(isForbidden501) ||
+    release501Sources.some(({ source, target }) =>
+      isForbidden501(source) || isForbidden501(target) ||
+      !release501Paths.has(source) || !release501Paths.has(target))
+  const unique = new Set(changed)
+  if (!diffAvailable || !release501BaseMatches || invalid || unique.size !== release501Paths.size ||
+      changed.length !== release501Paths.size ||
+      changed.some(path => !release501Paths.has(path))) {
+    errors.push('PR #501: escopo divergente dos 74 caminhos exatos (72 portes + preflight/testes; LGPD, migrations, SRE e laboratorios proibidos).')
   }
 }
 
