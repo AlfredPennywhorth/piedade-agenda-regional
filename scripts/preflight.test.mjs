@@ -15,7 +15,7 @@ const required = {
 }
 const sha = 'a'.repeat(40)
 
-function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, statusTarget = null, mergeBase = '3f09717f7ff9e2ed93fd86b5d27280d488e13537', syntheticMergeBase = 'f'.repeat(40), fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
+function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expectedSha = sha, changes = [], syntheticChanges = changes, renameSource = null, copySource = null, statusFails = false, malformedStatus = false, malformedNames = false, statusTarget = null, mergeBase = '3f09717f7ff9e2ed93fd86b5d27280d488e13537', syntheticMergeBase = 'f'.repeat(40), fetchFails = false, diffFails = false, omitDeclaration, output = false, githubEvent = null, repository = null, eventName = 'pull_request', rawEvent = null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agenda-preflight-'))
   const bin = join(dir, 'bin')
   mkdirSync(bin)
@@ -24,6 +24,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
   writeFileSync(stub, [
     '#!/usr/bin/env node',
     'const args = process.argv.slice(2)',
+    'const { appendFileSync } = require("node:fs")',
     'if (args[0] === "rev-parse") process.stdout.write(args[1] === "FETCH_HEAD" ? process.env.MOCK_FETCHED_HEAD : process.env.MOCK_ACTUAL_SHA)',
     'else if (args[0] === "fetch") {',
     '  if (process.env.MOCK_FETCH_FAIL === "true") process.exit(1)',
@@ -39,13 +40,19 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     '  const nameOnly = args[1] === "--name-only"',
     '  const nul = args.includes("-z")',
     '  const noRenames = args.includes("--no-renames")',
-    '  if (args.at(-1) !== "origin/" + process.env.MOCK_BASE + "...HEAD") process.exit(3)',
+    '  const range = "origin/" + process.env.MOCK_BASE + "..."',
+    '  const diffHead = args.at(-1)',
+    '  const realHead = range + process.env.MOCK_RELEASE_HEAD_SHA',
+    '  const is501 = process.env.MOCK_HEAD === "release/sem-lgpd-importacao-20261221"',
+    '  if (diffHead !== range + "HEAD" && !(is501 && diffHead === realHead)) process.exit(3)',
+    '  appendFileSync(process.env.MOCK_DIFF_REFS, args[1] + " " + diffHead + "\\n")',
+    '  const diffPaths = diffHead === realHead ? process.env.MOCK_CHANGED : process.env.MOCK_SYNTHETIC_CHANGED',
     '  if (nameStatus) {',
     '    if (!nul) process.exit(6)',
     '    if (process.env.MOCK_STATUS_FAIL === "true") process.exit(4)',
     '    if (process.env.MOCK_MALFORMED_STATUS === "true") { process.stdout.write("R100\\0only-one-path\\0"); process.exit(0) }',
     '    if (!args.includes("--find-copies-harder")) process.exit(5)',
-    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    const paths = diffPaths.split("\\n").filter(Boolean)',
     '    const target = process.env.MOCK_STATUS_TARGET || "apps/worker/src/security/database-errors.ts"',
     '    for (const path of paths) {',
     '      if (path === target && process.env.MOCK_RENAME_SOURCE) process.stdout.write("R100\\0" + process.env.MOCK_RENAME_SOURCE + "\\0" + path + "\\0")',
@@ -55,7 +62,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     '  } else if (nameOnly) {',
     '    if (noRenames && !nul) process.exit(6)',
     '    if (!noRenames && nul) process.exit(6)',
-    '    const paths = process.env.MOCK_CHANGED.split("\\n").filter(Boolean)',
+    '    const paths = diffPaths.split("\\n").filter(Boolean)',
     '    if (noRenames && process.env.MOCK_RENAME_SOURCE) paths.unshift(process.env.MOCK_RENAME_SOURCE)',
     '    const separator = nul ? "\\0" : "\\n"',
     '    process.stdout.write(paths.join(separator) + (paths.length ? separator : ""))',
@@ -71,6 +78,8 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     mkdirSync(resolve(path, '..'), { recursive: true })
     writeFileSync(path, declarations.filter(x => x !== omitDeclaration).join('\n'))
   }
+  const diffRefsPath = join(dir, 'diff-refs')
+  writeFileSync(diffRefsPath, '')
   const outputPath = join(dir, 'github-output')
   const eventPath = join(dir, 'github-event.json')
   if (githubEvent || rawEvent !== null) writeFileSync(eventPath, rawEvent ?? JSON.stringify(githubEvent))
@@ -96,6 +105,8 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
       MOCK_MALFORMED_NAMES: String(malformedNames),
       MOCK_MALFORMED_STATUS: String(malformedStatus),
       MOCK_CHANGED: changes.join('\n'),
+      MOCK_SYNTHETIC_CHANGED: syntheticChanges.join('\n'),
+      MOCK_DIFF_REFS: diffRefsPath,
       MOCK_HEAD: head,
     }
     if (githubEvent || rawEvent !== null) {
@@ -114,6 +125,7 @@ function scenario({ base = 'develop', head = 'feature/x', actualSha = sha, expec
     const result = spawnSync(process.execPath, [script], { cwd: dir, env, encoding: 'utf8' })
     return {
       status: result.status,
+      diffRefs: readFileSync(diffRefsPath, 'utf8').split('\n').filter(Boolean),
       log: (result.stdout || '') + (result.stderr || ''),
       outputs: output ? readFileSync(outputPath, 'utf8') : '',
     }
@@ -726,6 +738,8 @@ function release501Scenario(overrides = {}) {
   return scenario({
     base: 'main',
     head: release501Head,
+    actualSha: 'c'.repeat(40),
+    expectedSha: 'c'.repeat(40),
     changes: release501Paths,
     githubEvent: release501Event(),
     repository: release501Repo,
@@ -739,6 +753,28 @@ test('release #501: somente evento legitimo e exatamente 74 caminhos, com impact
   assert.match(r.outputs, /worker_changed=true/)
   assert.match(r.outputs, /web_changed=true/)
   assert.match(r.outputs, /migration_changed=false/)
+  assert.deepEqual(r.diffRefs, [
+    '--name-only origin/main...' + sha,
+    '--name-status origin/main...' + sha,
+  ])
+})
+test('release #501: migration presente em main e no head real não desaparece do escopo', () => {
+  // Ambas as branches alteram a mesma migration. O merge-base real continua
+  // homologado, mas o diff do merge sintético contra main omite a migration.
+  const r = release501Scenario({
+    changes: [...release501Paths, 'apps/worker/drizzle/0054.sql'],
+    syntheticChanges: release501Paths,
+    syntheticMergeBase: 'b'.repeat(40),
+    output: true,
+  })
+  assert.equal(r.status, 1, r.log)
+  assert.match(r.log, /Arquivos alterados: 75/)
+  assert.match(r.log, /PR #501: escopo divergente/)
+  assert.match(r.outputs, /migration_changed=true/)
+  assert.deepEqual(r.diffRefs, [
+    '--name-only origin/main...' + sha,
+    '--name-status origin/main...' + sha,
+  ])
 })
 test('release #501: diffs fora do conjunto, ausentes, duplicados e nomes espacados falham', () => {
   const substitutions = [

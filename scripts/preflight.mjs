@@ -356,9 +356,11 @@ try {
     }
     release501BaseMatches = git('merge-base', `origin/${baseRef}`, release501ActualHeadSha) === release501Base
   }
+  // Para #501, o escopo deve usar o mesmo head real da ancestralidade.
+  const scopeHead = release501 ? release501ActualHeadSha : 'HEAD'
   if (release499 || release501) {
     // NUL delimita nomes sem perder espaços ou quebras de linha válidos.
-    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...HEAD`)
+    const rawPaths = gitRaw('diff', '--name-only', '-z', '--no-renames', `origin/${baseRef}...${scopeHead}`)
     if (rawPaths && !rawPaths.endsWith('\0')) throw new Error('Lista de caminhos sem terminador NUL')
     changed = rawPaths ? rawPaths.slice(0, -1).split('\0') : []
     if (changed.some(path => !path)) throw new Error('Caminho vazio no diff NUL')
@@ -369,7 +371,7 @@ try {
     // Read source and target for rename/copy (including unchanged copy sources).
     // NUL delimiters ensure filename whitespace cannot spoof status entries.
     const raw = gitRaw('diff', '--name-status', '-z', '--find-renames',
-      '--find-copies', '--find-copies-harder', `origin/${baseRef}...HEAD`)
+      '--find-copies', '--find-copies-harder', `origin/${baseRef}...${scopeHead}`)
     const tokens = raw.split('\0')
     if (tokens.pop() !== '') throw new Error('Status diff sem terminador NUL')
     for (let i = 0; i < tokens.length;) {
